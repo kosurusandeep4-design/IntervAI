@@ -475,7 +475,15 @@ app.get("/api/question", (req, res) => {
 app.post("/api/ai-question", async (req, res) => {
 
     const startTime = Date.now();
-    let timeoutId;
+    const abortController = new AbortController();
+
+    const onClose = () => {
+        if (!res.writableEnded) {
+            abortController.abort();
+        }
+    };
+
+    res.on("close", onClose);
 
     try {
 
@@ -547,42 +555,42 @@ Rules:
 
         // ==================================
         // AI GENERATION WITH 7-SECOND LIMIT
+        // (ACTUALLY ABORTS UPSTREAM FETCH)
         // ==================================
 
-        let question;
+        let question = null;
 
         try {
 
-            const aiPromise = askAI(
+            question = await askAI(
                 prompt,
                 "You are a professional interview question generator. Return one concise interview question only.",
-                { maxTokens: 120 }
+                {
+                    maxTokens: 120,
+                    timeout: 7000,
+                    signal: abortController.signal
+                }
             );
 
-            const timeoutPromise = new Promise((resolve, reject) => {
-
-                timeoutId = setTimeout(() => {
-                    reject(new Error("AI question generation timed out."));
-                }, 7000);
-
-            });
-
-            question = await Promise.race([
-                aiPromise,
-                timeoutPromise
-            ]);
-
         } catch (aiError) {
+
+            if (
+                aiError.code === "REQUEST_ABORTED" ||
+                abortController.signal.aborted
+            ) {
+                console.log("Practice question request aborted (client disconnected).");
+                return;
+            }
 
             console.log(
                 "AI generation failed. Using question bank:",
                 aiError.message
             );
 
-        } finally {
+        }
 
-            clearTimeout(timeoutId);
-
+        if (abortController.signal.aborted || res.writableEnded || res.destroyed) {
+            return;
         }
 
         // ==================================
@@ -649,9 +657,15 @@ Rules:
 
         console.error("Question Generation Error:", error);
 
-        return res.status(500).json({
-            error: "Unable to generate a practice question."
-        });
+        if (!res.writableEnded && !res.destroyed) {
+            return res.status(500).json({
+                error: "Unable to generate a practice question."
+            });
+        }
+
+    } finally {
+
+        res.off("close", onClose);
 
     }
 
@@ -783,6 +797,15 @@ app.post("/api/evaluate", async (req, res) => {
 app.post("/api/evaluate-stream", async (req, res) => {
 
     const startTime = Date.now();
+    const abortController = new AbortController();
+
+    const onClose = () => {
+        if (!res.writableEnded) {
+            abortController.abort();
+        }
+    };
+
+    res.on("close", onClose);
 
     try {
 
@@ -844,7 +867,8 @@ app.post("/api/evaluate-stream", async (req, res) => {
             },
 
             {
-                maxTokens: 350
+                maxTokens: 350,
+                signal: abortController.signal
             }
         );
 
@@ -864,6 +888,14 @@ app.post("/api/evaluate-stream", async (req, res) => {
         console.log("--------------------------------");
 
     } catch (error) {
+
+        if (
+            error.code === "REQUEST_ABORTED" ||
+            abortController.signal.aborted
+        ) {
+            console.log("Streaming evaluation aborted (client disconnected).");
+            return;
+        }
 
         console.error("Streaming Evaluation Error:", error);
 
@@ -889,6 +921,10 @@ app.post("/api/evaluate-stream", async (req, res) => {
 
         }
 
+    } finally {
+
+        res.off("close", onClose);
+
     }
 
 });
@@ -897,77 +933,67 @@ app.post("/api/evaluate-stream", async (req, res) => {
 // ROLE-BASED INTERVIEW HELPERS
 // ==========================================
 
+const ROLE_GUIDELINES = {
+    "Java Developer": `- Focus on Java fundamentals, OOP, collections, exception handling,
+  multithreading, JVM and practical Java development.
+- Include coding concepts and real development scenarios.`,
+    "Frontend Developer": `- Focus on HTML, CSS, JavaScript, responsive design,
+  browser behaviour, accessibility and frontend development.
+- Ask practical UI and debugging questions.`,
+    "Backend Developer": `- Focus on server-side development, APIs, databases,
+  authentication, application architecture and performance.
+- Ask practical backend development scenarios.`,
+    "Data Analyst": `- Focus on SQL, data cleaning, spreadsheets,
+  statistics, data interpretation and visualization.
+- Include practical analytical scenarios.`,
+    "Full Stack Developer": `- Focus on frontend, backend, APIs, databases,
+  application architecture and integration.
+- Explore how different application layers work together.`
+};
+
+const EXPERIENCE_GUIDELINES = {
+    Fresher: `- Focus on fundamentals and academic knowledge.
+- Explore college projects, personal projects and internships.
+- Ask beginner-friendly practical questions.
+- Do not assume professional work experience.`,
+    Intermediate: `- Expect practical development knowledge.
+- Explore project responsibilities and implementation decisions.
+- Ask moderate technical and problem-solving questions.`,
+    Experienced: `- Explore architecture, complex technical decisions,
+  debugging, performance and real-world responsibilities.
+- Ask advanced practical and design questions.
+- Do not assume a particular number of years of experience.`
+};
+
+const CATEGORY_GUIDELINES = {
+    HR: `- Focus on communication, teamwork, motivation,
+  career goals and professional behaviour.
+- Connect HR questions to the selected job role when natural.`,
+    Technical: `- Focus on the technical skills required for the selected job role.`,
+    Java: `- Focus on Java-related knowledge while considering the selected job role.
+- If Java is not central to the role, explore relevant Java knowledge
+  without making the entire interview unrelated to the selected position.`
+};
+
 function buildRoleInstructions(jobRole, experienceLevel, category) {
+
+    const roleGuide = ROLE_GUIDELINES[jobRole] || "";
+    const experienceGuide = EXPERIENCE_GUIDELINES[experienceLevel] || "";
+    const categoryGuide = CATEGORY_GUIDELINES[category] || "";
 
     return `
 JOB ROLE: ${jobRole}
-
 EXPERIENCE LEVEL: ${experienceLevel}
-
 INTERVIEW CATEGORY: ${category}
 
-ROLE-SPECIFIC INTERVIEW GUIDELINES:
+ROLE GUIDELINES:
+${roleGuide}
 
-You are interviewing a candidate for the selected job role.
+EXPERIENCE GUIDELINES:
+${experienceGuide}
 
-For Java Developer:
-- Focus on Java fundamentals, OOP, collections, exception handling,
-  multithreading, JVM and practical Java development.
-- Include coding concepts and real development scenarios.
-
-For Frontend Developer:
-- Focus on HTML, CSS, JavaScript, responsive design,
-  browser behaviour, accessibility and frontend development.
-- Ask practical UI and debugging questions.
-
-For Backend Developer:
-- Focus on server-side development, APIs, databases,
-  authentication, application architecture and performance.
-- Ask practical backend development scenarios.
-
-For Data Analyst:
-- Focus on SQL, data cleaning, spreadsheets,
-  statistics, data interpretation and visualization.
-- Include practical analytical scenarios.
-
-For Full Stack Developer:
-- Focus on frontend, backend, APIs, databases,
-  application architecture and integration.
-- Explore how different application layers work together.
-
-EXPERIENCE ADAPTATION:
-
-Fresher:
-- Focus on fundamentals and academic knowledge.
-- Explore college projects, personal projects and internships.
-- Ask beginner-friendly practical questions.
-- Do not assume professional work experience.
-
-Intermediate:
-- Expect practical development knowledge.
-- Explore project responsibilities and implementation decisions.
-- Ask moderate technical and problem-solving questions.
-
-Experienced:
-- Explore architecture, complex technical decisions,
-  debugging, performance and real-world responsibilities.
-- Ask advanced practical and design questions.
-- Do not assume a particular number of years of experience.
-
-CATEGORY ADAPTATION:
-
-HR:
-- Focus on communication, teamwork, motivation,
-  career goals and professional behaviour.
-- Connect HR questions to the selected job role when natural.
-
-Technical:
-- Focus on the technical skills required for the selected job role.
-
-Java:
-- Focus on Java-related knowledge while considering the selected job role.
-- If Java is not central to the role, explore relevant Java knowledge
-  without making the entire interview unrelated to the selected position.
+CATEGORY GUIDELINES:
+${categoryGuide}
 
 IMPORTANT:
 - Every question must be relevant to the selected role and level.
@@ -1192,36 +1218,22 @@ Return only your natural spoken response.
             .map(message => message.content);
 
         // ==================================
-        // PREVIOUS CANDIDATE ANSWERS
+        // FOLLOW-UP LIMIT CHECK
         // ==================================
 
-        const candidateAnswers = recentHistory
-            .filter(message => message.role === "candidate")
-            .map((message, index) => {
-                return `Recent Answer ${index + 1}: ${message.content}`;
-            })
-            .join("\n");
+        const mustMoveToNextQuestion =
+            currentFollowUpCount >= MAX_FOLLOW_UPS;
 
-        // ==================================
-        // FOLLOW-UP LIMIT INSTRUCTIONS
-        // ==================================
-
-        const followUpInstructions =
-            currentFollowUpCount >= MAX_FOLLOW_UPS
-                ? `
+        const followUpInstructions = mustMoveToNextQuestion
+            ? `
 FOLLOW-UP LIMIT REACHED.
 
 The candidate has already received ${MAX_FOLLOW_UPS}
 follow-up questions for this main question.
-
-You MUST choose:
-
-DECISION: NEXT_QUESTION
-
-You MUST NOT ask another follow-up question.
-Ask one completely new main interview question.
+You MUST ask one completely new main interview question.
+Do NOT ask another follow-up question.
 `
-                : `
+            : `
 FOLLOW-UP QUESTIONS USED: ${currentFollowUpCount}
 MAXIMUM FOLLOW-UP QUESTIONS: ${MAX_FOLLOW_UPS}
 FOLLOW-UP QUESTIONS REMAINING: ${MAX_FOLLOW_UPS - currentFollowUpCount}
@@ -1231,37 +1243,38 @@ Otherwise, choose NEXT_QUESTION.
 Never exceed the follow-up limit.
 `;
 
-        // ==================================
-        // GENERATE NEXT INTERVIEW RESPONSE
-        // ==================================
+        const taskAndOutputInstructions = mustMoveToNextQuestion
+            ? `
+YOUR TASK:
 
-        const prompt = `
-Continue this professional job interview.
+Acknowledge the candidate's latest answer briefly if natural,
+and ask exactly ONE completely new main interview question.
+The question must match the selected role, experience level
+and interview category.
 
-${roleInstructions}
+STRICT RULES:
 
-PROGRESS:
-The candidate has answered main question ${currentNumber} of ${TOTAL_QUESTIONS}.
+1. Conduct exactly 10 main questions.
+2. Never ask another follow-up for this main question.
+3. Never repeat or rephrase previous questions.
+4. Remember previous projects, skills and technologies.
+5. Connect naturally to actual candidate answers when relevant.
+6. Gradually increase difficulty.
+7. Ask one question at a time.
+8. Never end the interview early.
+9. Never evaluate or grade answers.
+10. Never show scores, marks or feedback.
+11. Never provide better answers or learning tips.
+12. Never invent candidate experience.
+13. Do not reveal internal reasoning.
+14. Keep the spoken response concise and natural.
 
-There are ${TOTAL_QUESTIONS - currentNumber} main questions remaining,
-including the next main question.
+OUTPUT FORMAT:
 
-${followUpInstructions}
-
-RECENT CONVERSATION:
-${conversation || "No recent conversation."}
-
-LATEST CANDIDATE ANSWER:
-${answer.trim()}
-
-ALL PREVIOUS INTERVIEWER QUESTIONS:
-${previousQuestions.map((q, i) =>
-    `${i + 1}. ${q}`
-).join("\n") || "None"}
-
-RECENT CANDIDATE ANSWERS:
-${candidateAnswers || "None"}
-
+Return only your natural spoken response.
+Do not include any DECISION label, explanations or internal reasoning.
+`
+            : `
 YOUR TASK:
 
 Understand the latest answer and choose exactly ONE action.
@@ -1283,7 +1296,6 @@ DECISION: NEXT_QUESTION
 Choose when:
 - The answer has been explored sufficiently.
 - No useful clarification is necessary.
-- The follow-up limit has been reached.
 - It is appropriate to explore a new topic.
 
 Ask exactly one completely new main question.
@@ -1323,6 +1335,37 @@ On the next line, write your natural spoken response.
 Do not include explanations or internal reasoning.
 `;
 
+        // ==================================
+        // GENERATE NEXT INTERVIEW RESPONSE
+        // ==================================
+
+        const prompt = `
+Continue this professional job interview.
+
+${roleInstructions}
+
+PROGRESS:
+The candidate has answered main question ${currentNumber} of ${TOTAL_QUESTIONS}.
+
+There are ${TOTAL_QUESTIONS - currentNumber} main questions remaining,
+including the next main question.
+
+${followUpInstructions}
+
+RECENT CONVERSATION:
+${conversation || "No recent conversation."}
+
+LATEST CANDIDATE ANSWER:
+${answer.trim()}
+
+ALL PREVIOUS INTERVIEWER QUESTIONS:
+${previousQuestions.map((q, i) =>
+    `${i + 1}. ${q}`
+).join("\n") || "None"}
+
+${taskAndOutputInstructions}
+`;
+
         const aiResponse = await askAI(
             prompt,
             interviewerPersonality,
@@ -1334,54 +1377,48 @@ Do not include explanations or internal reasoning.
         }
 
         // ==================================
-        // READ AI DECISION
+        // DETERMINE DECISION
         // ==================================
 
-        const decisionMatch = aiResponse.match(
-            /^\s*DECISION:\s*(FOLLOW_UP|NEXT_QUESTION|FINISH)\b/i
-        );
+        let decision;
 
-        if (!decisionMatch) {
+        if (mustMoveToNextQuestion) {
 
-            console.error(
-                "Invalid interview decision:",
-                aiResponse
+            // Follow-up limit already reached: enforce NEXT_QUESTION
+            // deterministically without requiring a DECISION marker.
+            decision = "NEXT_QUESTION";
+
+        } else {
+
+            const decisionMatch = aiResponse.match(
+                /^\s*DECISION:\s*(FOLLOW_UP|NEXT_QUESTION|FINISH)\b/i
             );
 
-            return res.status(503).json({
-                error: "The interviewer could not process the response. Please try again."
-            });
-        }
+            if (!decisionMatch) {
 
-        const decision = decisionMatch[1].toUpperCase();
+                console.error(
+                    "Invalid interview decision:",
+                    aiResponse
+                );
 
-        // ==================================
-        // PREVENT EARLY INTERVIEW ENDING
-        // ==================================
+                return res.status(503).json({
+                    error: "The interviewer could not process the response. Please try again."
+                });
+            }
 
-        if (decision === "FINISH") {
+            decision = decisionMatch[1].toUpperCase();
 
-            return res.status(503).json({
-                error: "The interview is not complete yet. Please try again."
-            });
-        }
+            // ==================================
+            // PREVENT EARLY INTERVIEW ENDING
+            // ==================================
 
-        // ==================================
-        // ENFORCE FOLLOW-UP LIMIT
-        // ==================================
+            if (decision === "FINISH") {
 
-        if (
-            currentFollowUpCount >= MAX_FOLLOW_UPS &&
-            decision !== "NEXT_QUESTION"
-        ) {
+                return res.status(503).json({
+                    error: "The interview is not complete yet. Please try again."
+                });
+            }
 
-            console.error(
-                "AI attempted to exceed the follow-up limit."
-            );
-
-            return res.status(503).json({
-                error: "The interviewer could not move to the next question. Please try again."
-            });
         }
 
         // ==================================

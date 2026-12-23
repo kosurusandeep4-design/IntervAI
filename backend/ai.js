@@ -7,6 +7,56 @@ const DEFAULT_SYSTEM_PROMPT =
     "You are IntervAI, a professional and friendly AI interview coach.";
 
 // ==========================================
+// REQUEST TIMEOUT + EXTERNAL ABORT HELPER
+// ==========================================
+
+function createRequestSignal(timeoutMs, externalSignal) {
+    const controller = new AbortController();
+    let timedOut = false;
+
+    const timeout = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+    }, timeoutMs);
+
+    const onExternalAbort = () => {
+        controller.abort();
+    };
+
+    if (externalSignal) {
+        if (externalSignal.aborted) {
+            controller.abort();
+        } else {
+            externalSignal.addEventListener("abort", onExternalAbort, {
+                once: true
+            });
+        }
+    }
+
+    function cleanup() {
+        clearTimeout(timeout);
+
+        if (externalSignal) {
+            externalSignal.removeEventListener("abort", onExternalAbort);
+        }
+    }
+
+    return {
+        signal: controller.signal,
+        isTimedOut: () => timedOut,
+        isExternalAbort: () => Boolean(externalSignal?.aborted),
+        cleanup
+    };
+}
+
+function createAbortError(message) {
+    const error = new Error(message);
+    error.name = "AbortError";
+    error.code = "REQUEST_ABORTED";
+    return error;
+}
+
+// ==========================================
 // NORMAL AI GENERATION
 // ==========================================
 
@@ -16,11 +66,9 @@ async function askAI(
     options = {}
 ) {
     const startTime = Date.now();
-    const controller = new AbortController();
-
-    const timeout = setTimeout(
-        () => controller.abort(),
-        options.timeout || REQUEST_TIMEOUT
+    const requestSignal = createRequestSignal(
+        options.timeout || REQUEST_TIMEOUT,
+        options.signal
     );
 
     try {
@@ -50,7 +98,7 @@ async function askAI(
                         maxOutputTokens: options.maxTokens || 900
                     }
                 }),
-                signal: controller.signal
+                signal: requestSignal.signal
             }
         );
 
@@ -79,6 +127,10 @@ async function askAI(
 
     } catch (error) {
         if (error.name === "AbortError") {
+            if (requestSignal.isExternalAbort() && !requestSignal.isTimedOut()) {
+                throw createAbortError("AI request was aborted.");
+            }
+
             console.error("Gemini request timed out.");
             throw new Error("AI request timed out. Please try again.");
         }
@@ -87,7 +139,7 @@ async function askAI(
         throw error;
 
     } finally {
-        clearTimeout(timeout);
+        requestSignal.cleanup();
     }
 }
 
@@ -103,12 +155,12 @@ async function streamAI(
 ) {
     const startTime = Date.now();
     let firstTokenTime = null;
+    let reader = null;
+    let streamDone = false;
 
-    const controller = new AbortController();
-
-    const timeout = setTimeout(
-        () => controller.abort(),
-        options.timeout || REQUEST_TIMEOUT
+    const requestSignal = createRequestSignal(
+        options.timeout || REQUEST_TIMEOUT,
+        options.signal
     );
 
     try {
@@ -138,7 +190,7 @@ async function streamAI(
                         maxOutputTokens: options.maxTokens || 450
                     }
                 }),
-                signal: controller.signal
+                signal: requestSignal.signal
             }
         );
 
@@ -155,13 +207,15 @@ async function streamAI(
             throw new Error("Streaming response is not available.");
         }
 
-        const reader = response.body.getReader();
+        reader = response.body.getReader();
         const decoder = new TextDecoder();
 
         let buffer = "";
         let fullResponse = "";
 
         function processLine(line) {
+            if (requestSignal.signal.aborted) return;
+
             const trimmed = line.trim();
 
             if (!trimmed.startsWith("data:")) return;
@@ -177,6 +231,8 @@ async function streamAI(
                     parsed.candidates?.[0]?.content?.parts || [];
 
                 for (const part of parts) {
+                    if (requestSignal.signal.aborted) return;
+
                     if (part.text) {
                         if (firstTokenTime === null) {
                             firstTokenTime = Date.now() - startTime;
@@ -207,7 +263,14 @@ async function streamAI(
         while (true) {
             const { value, done } = await reader.read();
 
-            if (done) break;
+            if (done) {
+                streamDone = true;
+                break;
+            }
+
+            if (requestSignal.signal.aborted) {
+                throw createAbortError("AI streaming request was aborted.");
+            }
 
             buffer += decoder.decode(value, { stream: true });
 
@@ -245,6 +308,10 @@ async function streamAI(
 
     } catch (error) {
         if (error.name === "AbortError") {
+            if (requestSignal.isExternalAbort() && !requestSignal.isTimedOut()) {
+                throw createAbortError("AI streaming request was aborted.");
+            }
+
             console.error("Gemini streaming request timed out.");
 
             throw new Error(
@@ -256,7 +323,19 @@ async function streamAI(
         throw error;
 
     } finally {
-        clearTimeout(timeout);
+        requestSignal.cleanup();
+
+        if (reader && !streamDone) {
+            try {
+                await reader.cancel();
+            } catch {}
+        }
+
+        if (reader) {
+            try {
+                reader.releaseLock();
+            } catch {}
+        }
     }
 }
 
