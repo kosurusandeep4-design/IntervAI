@@ -182,12 +182,14 @@ function transcribeAudio(audioPath, requestId) {
 // WHISPER TRANSCRIPTION API WITH TIMING
 // ==========================================
 
+let transcriptionRequestCounter = 0;
+
 app.post(
     "/api/transcribe",
 
     (req, res, next) => {
         req.transcriptionStartedAt = Date.now();
-        req.transcriptionRequestId = Date.now().toString();
+        req.transcriptionRequestId = ++transcriptionRequestCounter;
         next();
     },
 
