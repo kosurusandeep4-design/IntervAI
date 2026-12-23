@@ -114,10 +114,21 @@ pythonWorker.on("exit", (code) => {
         activeTranscription = null;
     }
 });
+function transcribeAudio(audioPath, requestId) {
 
-function transcribeAudio(audioPath) {
+    const queuedAt = Date.now();
+
     const task = transcriptionQueue.then(() => {
+
         return new Promise((resolve, reject) => {
+
+            const processingStartedAt = Date.now();
+
+            console.log(
+                `[${requestId}] Queue wait:`,
+                processingStartedAt - queuedAt,
+                "ms"
+            );
 
             if (
                 pythonWorker.killed ||
@@ -128,79 +139,141 @@ function transcribeAudio(audioPath) {
                 );
             }
 
-            activeTranscription = { resolve, reject };
+            activeTranscription = {
+
+                resolve: (result) => {
+
+                    console.log(
+                        `[${requestId}] Whisper processing time:`,
+                        Date.now() - processingStartedAt,
+                        "ms"
+                    );
+
+                    resolve(result);
+                },
+
+                reject
+            };
 
             pythonWorker.stdin.write(
                 JSON.stringify({ audioPath }) + "\n",
                 (error) => {
+
                     if (error && activeTranscription) {
                         activeTranscription = null;
                         reject(error);
                     }
                 }
             );
+
         });
+
     });
 
     transcriptionQueue = task.catch(() => {});
 
     return task;
 }
-
 // ==========================================
 // WHISPER TRANSCRIPTION API
 // ==========================================
 
-app.post("/api/transcribe", upload.single("audio"), async (req, res) => {
+// ==========================================
+// WHISPER TRANSCRIPTION API WITH TIMING
+// ==========================================
 
-    let audioPath = null;
+app.post(
+    "/api/transcribe",
 
-    try {
+    (req, res, next) => {
+        req.transcriptionStartedAt = Date.now();
+        req.transcriptionRequestId = Date.now().toString();
+        next();
+    },
 
-        if (!req.file) {
-            return res.status(400).json({
-                error: "No audio file received."
+    upload.single("audio"),
+
+    async (req, res) => {
+
+        let audioPath = null;
+
+        const requestId = req.transcriptionRequestId;
+        const startTime = req.transcriptionStartedAt;
+
+        try {
+
+            if (!req.file) {
+                return res.status(400).json({
+                    error: "No audio file received."
+                });
+            }
+
+            audioPath = req.file.path;
+
+            console.log("--------------------------------");
+            console.log(`[${requestId}] Audio received.`);
+            console.log(
+                `[${requestId}] Upload + multipart processing time:`,
+                Date.now() - startTime,
+                "ms"
+            );
+
+            console.log(
+                `[${requestId}] Audio file size:`,
+                (req.file.size / 1024 / 1024).toFixed(2),
+                "MB"
+            );
+
+            const result = await transcribeAudio(
+                audioPath,
+                requestId
+            );
+
+            if (result.error) {
+                return res.status(500).json({
+                    error: result.error
+                });
+            }
+
+            console.log(
+                `[${requestId}] Total transcription time:`,
+                Date.now() - startTime,
+                "ms"
+            );
+
+            console.log("--------------------------------");
+
+            return res.json({
+                text: result.text,
+                language: result.language
             });
-        }
 
-        audioPath = req.file.path;
+        } catch (error) {
 
-        const result = await transcribeAudio(audioPath);
+            console.error(
+                `[${requestId}] Transcription Error:`,
+                error
+            );
 
-        if (result.error) {
             return res.status(500).json({
-                error: result.error
+                error: "Unable to transcribe audio."
             });
-        }
 
-        res.json({
-            text: result.text,
-            language: result.language
-        });
+        } finally {
 
-    } catch (error) {
-
-        console.error("Transcription Error:", error);
-
-        res.status(500).json({
-            error: "Unable to transcribe audio."
-        });
-
-    } finally {
-
-        if (audioPath) {
-            fs.unlink(audioPath, (error) => {
-                if (error) {
-                    console.error(
-                        "Temporary audio cleanup error:",
-                        error
-                    );
-                }
-            });
+            if (audioPath) {
+                fs.unlink(audioPath, (error) => {
+                    if (error) {
+                        console.error(
+                            "Temporary audio cleanup error:",
+                            error
+                        );
+                    }
+                });
+            }
         }
     }
-});
-
+);
 // ==========================================
 // HELPER: NORMALIZE QUESTIONS
 // ==========================================
