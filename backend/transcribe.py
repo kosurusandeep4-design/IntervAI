@@ -6,7 +6,7 @@ from faster_whisper import WhisperModel
 print("Loading Whisper model...", file=sys.stderr)
 
 model = WhisperModel(
-    "base",
+    "tiny.en",
     device="cpu",
     compute_type="int8",
     cpu_threads=4,
