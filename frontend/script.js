@@ -84,6 +84,29 @@ let activeMicStatus = null;
 
 let recordingTimer = null;
 let recordingStartedAt = null;
+let microphoneStartPromise = Promise.resolve();
+let microphoneCompletion = Promise.resolve();
+let resolveMicrophoneCompletion = null;
+let microphoneOperationId = 0;
+let activeTranscriptionController = null;
+
+let activeSessionId = 0;
+let activeSessionController = new AbortController();
+let interviewSubmissionInProgress = false;
+
+function beginNewSession() {
+    activeSessionController.abort();
+    activeSessionController = new AbortController();
+    activeSessionId += 1;
+    evaluationInProgress = false;
+    interviewSubmissionInProgress = false;
+    cancelMicrophone();
+    return activeSessionId;
+}
+
+function isCurrentSession(sessionId) {
+    return sessionId === activeSessionId;
+}
 
 
 // ==========================================
@@ -387,13 +410,11 @@ async function startMicrophone(inputId, buttonId, statusId) {
 
     if (microphoneActive) {
 
-        stopMicrophone();
-
-        return;
+        return stopMicrophone();
 
     }
 
-    if (microphoneStarting) return;
+    if (microphoneStarting) return microphoneStartPromise;
 
     const answerInput = document.getElementById(inputId);
 
@@ -428,6 +449,8 @@ async function startMicrophone(inputId, buttonId, statusId) {
     stopSpeaking();
 
     microphoneStarting = true;
+    const operationId = ++microphoneOperationId;
+    const sessionId = activeSessionId;
 
     activeMicInput = answerInput;
 
@@ -443,7 +466,7 @@ async function startMicrophone(inputId, buttonId, statusId) {
 
     try {
 
-        microphoneStream =
+        const stream =
             await navigator.mediaDevices.getUserMedia({
 
                 audio: {
@@ -453,6 +476,16 @@ async function startMicrophone(inputId, buttonId, statusId) {
                 }
 
             });
+
+        if (
+            operationId !== microphoneOperationId ||
+            !isCurrentSession(sessionId)
+        ) {
+            stream.getTracks().forEach(track => track.stop());
+            return;
+        }
+
+        microphoneStream = stream;
 
         const mimeTypes = [
 
@@ -466,58 +499,67 @@ async function startMicrophone(inputId, buttonId, statusId) {
             MediaRecorder.isTypeSupported(type)
         );
 
-        mediaRecorder = supportedMimeType
+        const recorder = supportedMimeType
 
-            ? new MediaRecorder(microphoneStream, {
+            ? new MediaRecorder(stream, {
                 mimeType: supportedMimeType
             })
 
-            : new MediaRecorder(microphoneStream);
+            : new MediaRecorder(stream);
 
-        microphoneChunks = [];
+        mediaRecorder = recorder;
+        const chunks = [];
+        microphoneChunks = chunks;
 
-        mediaRecorder.ondataavailable = (event) => {
+        let resolveOperation;
+        const operationCompletion = new Promise(resolve => {
+            resolveOperation = resolve;
+        });
+        microphoneCompletion = operationCompletion;
+        resolveMicrophoneCompletion = resolveOperation;
+
+        recorder.ondataavailable = (event) => {
 
             if (event.data && event.data.size > 0) {
-                microphoneChunks.push(event.data);
+                chunks.push(event.data);
             }
 
         };
 
-        mediaRecorder.onerror = (event) => {
+        recorder.onerror = (event) => {
 
             console.error("Recording error:", event.error || event);
 
-            if (activeMicStatus) {
+            if (operationId === microphoneOperationId && activeMicStatus) {
                 activeMicStatus.textContent =
                     "Recording error. Please try again.";
             }
 
         };
 
-        mediaRecorder.onstop = async () => {
-
-            const recorder = mediaRecorder;
-            const stream = microphoneStream;
-            const chunks = microphoneChunks;
+        recorder.onstop = async () => {
 
             const targetInput = activeMicInput;
             const targetButton = activeMicButton;
             const targetStatus = activeMicStatus;
 
-            stopRecordingTimer();
-
-            mediaRecorder = null;
-            microphoneStream = null;
-            microphoneChunks = [];
-            microphoneActive = false;
-
-            if (stream) {
+            if (
+                operationId !== microphoneOperationId ||
+                !isCurrentSession(sessionId)
+            ) {
                 stream.getTracks().forEach(track => track.stop());
+                resolveOperation();
+                return;
             }
 
+            stopRecordingTimer();
+
+            microphoneActive = false;
+
+            stream.getTracks().forEach(track => track.stop());
+
             const audioBlob = new Blob(chunks, {
-                type: recorder && recorder.mimeType
+                type: recorder.mimeType
                     ? recorder.mimeType
                     : "audio/webm"
             });
@@ -535,9 +577,15 @@ async function startMicrophone(inputId, buttonId, statusId) {
                     targetButton.style.background = "#2563eb";
                 }
 
+                mediaRecorder = null;
+                microphoneStream = null;
+                microphoneChunks = [];
                 activeMicInput = null;
                 activeMicButton = null;
                 activeMicStatus = null;
+                resolveOperation();
+                resolveMicrophoneCompletion = null;
+                microphoneCompletion = Promise.resolve();
 
                 return;
 
@@ -567,12 +615,23 @@ async function startMicrophone(inputId, buttonId, statusId) {
                     `answer.${extension}`
                 );
 
+                const transcriptionController = new AbortController();
+                activeTranscriptionController = transcriptionController;
+
                 const response = await fetch("/api/transcribe", {
                     method: "POST",
-                    body: formData
+                    body: formData,
+                    signal: transcriptionController.signal
                 });
 
                 const data = await response.json();
+
+                if (
+                    operationId !== microphoneOperationId ||
+                    !isCurrentSession(sessionId)
+                ) {
+                    return;
+                }
 
                 if (!response.ok) {
                     throw new Error(
@@ -606,6 +665,14 @@ async function startMicrophone(inputId, buttonId, statusId) {
 
             } catch (error) {
 
+                if (
+                    operationId !== microphoneOperationId ||
+                    !isCurrentSession(sessionId) ||
+                    error.name === "AbortError"
+                ) {
+                    return;
+                }
+
                 console.error("Whisper error:", error);
 
                 if (targetStatus) {
@@ -615,15 +682,29 @@ async function startMicrophone(inputId, buttonId, statusId) {
 
             } finally {
 
-                if (targetButton) {
-                    targetButton.disabled = false;
-                    targetButton.textContent = "🎤 Start Speaking";
-                    targetButton.style.background = "#2563eb";
+                if (operationId === microphoneOperationId) {
+                    if (targetButton) {
+                        targetButton.disabled = false;
+                        targetButton.textContent = "🎤 Start Speaking";
+                        targetButton.style.background = "#2563eb";
+                    }
+
+                    mediaRecorder = null;
+                    microphoneStream = null;
+                    microphoneChunks = [];
+                    activeMicInput = null;
+                    activeMicButton = null;
+                    activeMicStatus = null;
+
+                    if (activeTranscriptionController) {
+                        activeTranscriptionController = null;
+                    }
+
+                    resolveMicrophoneCompletion = null;
+                    microphoneCompletion = Promise.resolve();
                 }
 
-                activeMicInput = null;
-                activeMicButton = null;
-                activeMicStatus = null;
+                resolveOperation();
 
             }
 
@@ -638,9 +719,16 @@ async function startMicrophone(inputId, buttonId, statusId) {
 
         startRecordingTimer();
 
-        mediaRecorder.start(1000);
+        recorder.start(1000);
 
     } catch (error) {
+
+        if (
+            operationId !== microphoneOperationId ||
+            !isCurrentSession(sessionId)
+        ) {
+            return;
+        }
 
         console.error("Microphone startup error:", error);
 
@@ -665,6 +753,11 @@ async function startMicrophone(inputId, buttonId, statusId) {
         activeMicInput = null;
         activeMicButton = null;
         activeMicStatus = null;
+        if (resolveMicrophoneCompletion) {
+            resolveMicrophoneCompletion();
+            resolveMicrophoneCompletion = null;
+        }
+        microphoneCompletion = Promise.resolve();
 
     }
 
@@ -677,7 +770,9 @@ async function startMicrophone(inputId, buttonId, statusId) {
 
 function stopMicrophone() {
 
-    if (microphoneStarting) return;
+    if (microphoneStarting && !mediaRecorder) {
+        return microphoneStartPromise.then(() => microphoneCompletion);
+    }
 
     if (mediaRecorder && mediaRecorder.state !== "inactive") {
 
@@ -691,6 +786,45 @@ function stopMicrophone() {
         mediaRecorder.stop();
 
     }
+
+    return microphoneCompletion;
+
+}
+
+
+function cancelMicrophone() {
+
+    microphoneOperationId += 1;
+
+    if (activeTranscriptionController) {
+        activeTranscriptionController.abort();
+        activeTranscriptionController = null;
+    }
+
+    if (mediaRecorder && mediaRecorder.state !== "inactive") {
+        mediaRecorder.stop();
+    }
+
+    if (microphoneStream) {
+        microphoneStream.getTracks().forEach(track => track.stop());
+    }
+
+    if (resolveMicrophoneCompletion) {
+        resolveMicrophoneCompletion();
+        resolveMicrophoneCompletion = null;
+    }
+
+    stopRecordingTimer();
+    mediaRecorder = null;
+    microphoneStream = null;
+    microphoneChunks = [];
+    microphoneActive = false;
+    microphoneStarting = false;
+    activeMicInput = null;
+    activeMicButton = null;
+    activeMicStatus = null;
+    microphoneCompletion = Promise.resolve();
+    microphoneStartPromise = Promise.resolve();
 
 }
 
@@ -730,6 +864,8 @@ categoryCards.forEach((card) => {
 
     card.addEventListener("click", () => {
 
+        beginNewSession();
+
         categoryCards.forEach((item) => {
             item.style.borderColor = "#273453";
         });
@@ -747,7 +883,6 @@ categoryCards.forEach((card) => {
             selectedCategory = "Java";
         }
 
-        stopMicrophone();
         stopSpeaking();
 
         questionBox.style.display = "none";
@@ -784,9 +919,7 @@ startButtons.forEach((button) => {
 
         }
 
-        if (evaluationInProgress) return;
-
-        stopMicrophone();
+        const sessionId = beginNewSession();
         stopSpeaking();
 
         practiceQuestionNumber = 0;
@@ -797,7 +930,7 @@ startButtons.forEach((button) => {
 
         practiceModeActive = true;
 
-        generatePracticeQuestion();
+        generatePracticeQuestion(sessionId);
 
         questionBox.scrollIntoView({
             behavior: "smooth",
@@ -813,9 +946,12 @@ startButtons.forEach((button) => {
 // GENERATE PRACTICE QUESTION
 // ==========================================
 
-async function generatePracticeQuestion() {
+async function generatePracticeQuestion(sessionId = activeSessionId) {
+
+    if (!isCurrentSession(sessionId)) return;
 
     stopMicrophone();
+    const requestSignal = activeSessionController.signal;
 
     questionBox.style.display = "block";
 
@@ -840,6 +976,8 @@ async function generatePracticeQuestion() {
             headers: {
                 "Content-Type": "application/json"
             },
+
+            signal: requestSignal,
 
             body: JSON.stringify({
 
@@ -869,6 +1007,8 @@ async function generatePracticeQuestion() {
 
         const data = await response.json();
 
+        if (!isCurrentSession(sessionId)) return;
+
         practiceQuestion = data.question;
 
         practiceQuestionSource =
@@ -890,6 +1030,10 @@ async function generatePracticeQuestion() {
 
     } catch (error) {
 
+        if (!isCurrentSession(sessionId) || error.name === "AbortError") {
+            return;
+        }
+
         questionBox.innerHTML = `
 
             <h2>Something went wrong!</h2>
@@ -907,7 +1051,9 @@ async function generatePracticeQuestion() {
         `;
 
         document.getElementById("retry-practice-question")
-            .addEventListener("click", generatePracticeQuestion);
+            .addEventListener("click", () => {
+                generatePracticeQuestion(sessionId);
+            });
 
         console.error(error);
 
@@ -1032,7 +1178,7 @@ function displayPracticeQuestion() {
     document.getElementById("practice-mic")
         .addEventListener("click", () => {
 
-            startMicrophone(
+            microphoneStartPromise = startMicrophone(
                 "practice-answer",
                 "practice-mic",
                 "practice-mic-status"
@@ -1061,77 +1207,86 @@ async function evaluatePracticeAnswer() {
 
     if (!answerInput) return;
 
-    const answer = answerInput.value.trim();
-
-    if (!answer) {
-        alert("Please enter or speak your answer first!");
-        return;
-    }
-
+    const sessionId = activeSessionId;
+    const requestSignal = activeSessionController.signal;
     evaluationInProgress = true;
-
-    stopMicrophone();
-    stopSpeaking();
-
-    const evaluationStartTime = performance.now();
-
-    let firstTokenTime = null;
-
-    questionBox.innerHTML = `
-
-        <p style="color:#a78bfa;">
-            INTERVAI AI EVALUATION
-        </p>
-
-        <br>
-
-        <h2>Evaluating Your Answer...</h2>
-
-        <p id="evaluation-status">
-            Connecting to AI...
-        </p>
-
-        <br>
-
-        <div style="
-            background:#080d1b;
-            padding:20px;
-            border-radius:12px;
-            text-align:left;
-            line-height:1.8;
-            min-height:100px;
-        ">
-
-            <pre id="streaming-evaluation" style="
-                white-space:pre-wrap;
-                overflow-wrap:anywhere;
-                font-family:inherit;
-                margin:0;
-            ">Waiting for AI feedback...</pre>
-
-        </div>
-
-        <br>
-
-        <p id="evaluation-timing" style="
-            color:#a78bfa;
-            font-size:13px;
-        ">
-            Measuring response time...
-        </p>
-
-    `;
-
-    const streamingBox =
-        document.getElementById("streaming-evaluation");
-
-    const statusBox =
-        document.getElementById("evaluation-status");
-
-    const timingBox =
-        document.getElementById("evaluation-timing");
+    let answer = "";
 
     try {
+
+        await microphoneStartPromise;
+        if (!isCurrentSession(sessionId)) return;
+
+        await stopMicrophone();
+
+        if (!isCurrentSession(sessionId)) return;
+
+        answer = answerInput.value.trim();
+
+        if (!answer) {
+            alert("Please enter or speak your answer first!");
+            return;
+        }
+
+        stopSpeaking();
+
+        const evaluationStartTime = performance.now();
+
+        let firstTokenTime = null;
+
+        questionBox.innerHTML = `
+
+            <p style="color:#a78bfa;">
+                INTERVAI AI EVALUATION
+            </p>
+
+            <br>
+
+            <h2>Evaluating Your Answer...</h2>
+
+            <p id="evaluation-status">
+                Connecting to AI...
+            </p>
+
+            <br>
+
+            <div style="
+                background:#080d1b;
+                padding:20px;
+                border-radius:12px;
+                text-align:left;
+                line-height:1.8;
+                min-height:100px;
+            ">
+
+                <pre id="streaming-evaluation" style="
+                    white-space:pre-wrap;
+                    overflow-wrap:anywhere;
+                    font-family:inherit;
+                    margin:0;
+                ">Waiting for AI feedback...</pre>
+
+            </div>
+
+            <br>
+
+            <p id="evaluation-timing" style="
+                color:#a78bfa;
+                font-size:13px;
+            ">
+                Measuring response time...
+            </p>
+
+        `;
+
+        const streamingBox =
+            document.getElementById("streaming-evaluation");
+
+        const statusBox =
+            document.getElementById("evaluation-status");
+
+        const timingBox =
+            document.getElementById("evaluation-timing");
 
         const response = await fetch("/api/evaluate-stream", {
 
@@ -1140,6 +1295,8 @@ async function evaluatePracticeAnswer() {
             headers: {
                 "Content-Type": "application/json"
             },
+
+            signal: requestSignal,
 
             body: JSON.stringify({
 
@@ -1265,6 +1422,8 @@ async function evaluatePracticeAnswer() {
 
             const { value, done } = await reader.read();
 
+            if (!isCurrentSession(sessionId)) return;
+
             if (done) break;
 
             buffer += decoder.decode(value, { stream: true });
@@ -1293,6 +1452,8 @@ async function evaluatePracticeAnswer() {
             throw new Error("No evaluation received from AI.");
         }
 
+        if (!isCurrentSession(sessionId)) return;
+
         const totalEvaluationTime =
             performance.now() - evaluationStartTime;
 
@@ -1318,19 +1479,26 @@ async function evaluatePracticeAnswer() {
 
         practiceEvaluations.push(evaluation);
 
-// Remove Markdown formatting before extracting the score
-const cleanEvaluation = evaluation.replace(/\*/g, "");
+        const cleanEvaluation = evaluation.replace(/\*/g, "");
 
-const scoreMatch = cleanEvaluation.match(
-    /Score:\s*(\d+(?:\.\d+)?)\s*\/\s*10/i
-);
+        const scoreMatch = cleanEvaluation.match(
+            /Score:\s*(\d+(?:\.\d+)?)\s*\/\s*10/i
+        );
 
-// Only save a score when the AI actually provides one
-if (scoreMatch) {
-    practiceScores.push(Number(scoreMatch[1]));
-}
+        if (scoreMatch) {
+            const score = Number(scoreMatch[1]);
+            if (Number.isFinite(score) && score >= 0 && score <= 10) {
+                practiceScores.push(score);
+            }
+        }
+
+        displayPracticeEvaluation(evaluation);
 
     } catch (error) {
+
+        if (!isCurrentSession(sessionId) || error.name === "AbortError") {
+            return;
+        }
 
         console.error("Streaming Evaluation Error:", error);
 
@@ -1360,7 +1528,9 @@ if (scoreMatch) {
 
     } finally {
 
-        evaluationInProgress = false;
+        if (isCurrentSession(sessionId)) {
+            evaluationInProgress = false;
+        }
 
     }
 
@@ -1465,8 +1635,8 @@ function displayPracticeReport() {
     );
 
     const averageScore = practiceScores.length
-        ? totalScore / practiceScores.length
-        : 0;
+        ? `${(totalScore / practiceScores.length).toFixed(1)} / 10`
+        : "Not available";
 
     const strengths = [];
     const weaknesses = [];
@@ -1510,9 +1680,13 @@ function displayPracticeReport() {
             line-height:1.8;
         ">
 
-            <h2>${averageScore.toFixed(1)} / 10</h2>
+            <h2>${averageScore}</h2>
 
             <p>Average Score</p>
+
+            <br>
+
+            <p>Scores available: ${practiceScores.length} / ${practiceEvaluations.length}</p>
 
             <br>
 
@@ -1609,7 +1783,7 @@ if (interviewButton) {
 
         }
 
-        if (evaluationInProgress) return;
+        const sessionId = beginNewSession();
 
         const roleSelect = document.getElementById("job-role");
 
@@ -1624,7 +1798,6 @@ if (interviewButton) {
             selectedExperienceLevel = experienceSelect.value;
         }
 
-        stopMicrophone();
         stopSpeaking();
 
         practiceModeActive = false;
@@ -1656,7 +1829,7 @@ if (interviewButton) {
 
         `;
 
-        await startAIInterview();
+        await startAIInterview(sessionId);
 
     });
 
@@ -1667,7 +1840,10 @@ if (interviewButton) {
 // START AI INTERVIEW
 // ==========================================
 
-async function startAIInterview() {
+async function startAIInterview(sessionId = activeSessionId) {
+
+    if (!isCurrentSession(sessionId)) return;
+    const requestSignal = activeSessionController.signal;
 
     try {
 
@@ -1678,6 +1854,8 @@ async function startAIInterview() {
             headers: {
                 "Content-Type": "application/json"
             },
+
+            signal: requestSignal,
 
             body: JSON.stringify({
 
@@ -1702,6 +1880,8 @@ async function startAIInterview() {
 
         const data = await response.json();
 
+        if (!isCurrentSession(sessionId)) return;
+
         if (!data.reply) {
             throw new Error("No interview question received.");
         }
@@ -1719,6 +1899,10 @@ async function startAIInterview() {
 
     } catch (error) {
 
+        if (!isCurrentSession(sessionId) || error.name === "AbortError") {
+            return;
+        }
+
         questionBox.innerHTML = `
 
             <h2>Unable to start interview!</h2>
@@ -1734,7 +1918,9 @@ async function startAIInterview() {
         `;
 
         document.getElementById("retry-start-interview")
-            .addEventListener("click", startAIInterview);
+            .addEventListener("click", () => {
+                startAIInterview(sessionId);
+            });
 
         console.error(error);
 
@@ -1806,6 +1992,17 @@ function displayInterviewerMessage(message) {
                     <p>
                         Thank you for participating in this interview.
                     </p>
+
+                    <br>
+
+                    <div id="interview-evaluation-report" style="
+                        background:#080d1b;
+                        padding:20px;
+                        border-radius:12px;
+                        text-align:left;
+                        line-height:1.8;
+                        white-space:pre-wrap;
+                    ">Preparing your final evaluation...</div>
 
                     <br>
 
@@ -1881,7 +2078,7 @@ function displayInterviewerMessage(message) {
         document.getElementById("interview-mic")
             .addEventListener("click", () => {
 
-                startMicrophone(
+                microphoneStartPromise = startMicrophone(
                     "answer-input",
                     "interview-mic",
                     "interview-mic-status"
@@ -1900,39 +2097,140 @@ function displayInterviewerMessage(message) {
 
 
 // ==========================================
+// FINAL INTERVIEW EVALUATION
+// ==========================================
+
+async function evaluateCompletedInterview(sessionId = activeSessionId) {
+
+    if (!isCurrentSession(sessionId) || !interviewFinished) return;
+
+    const reportBox =
+        document.getElementById("interview-evaluation-report");
+
+    if (!reportBox) return;
+
+    reportBox.textContent = "Preparing your final evaluation...";
+
+    try {
+
+        const response = await fetch("/api/interview-evaluation", {
+
+            method: "POST",
+
+            headers: {
+                "Content-Type": "application/json"
+            },
+
+            signal: activeSessionController.signal,
+
+            body: JSON.stringify({
+                category: selectedCategory,
+                jobRole: selectedJobRole,
+                experienceLevel: selectedExperienceLevel,
+                history: interviewHistory
+            })
+
+        });
+
+        if (!isCurrentSession(sessionId)) return;
+
+        const data = await response.json();
+
+        if (!isCurrentSession(sessionId)) return;
+
+        if (!response.ok) {
+            throw new Error(
+                data.error || "Unable to evaluate the completed interview."
+            );
+        }
+
+        if (typeof data.evaluation !== "string" || !data.evaluation.trim()) {
+            throw new Error("The final evaluation was empty.");
+        }
+
+        reportBox.textContent = data.evaluation;
+
+    } catch (error) {
+
+        if (!isCurrentSession(sessionId) || error.name === "AbortError") {
+            return;
+        }
+
+        reportBox.innerHTML = `
+            <p>${escapeHTML(error.message)}</p>
+            <button id="retry-final-interview-evaluation" type="button">
+                Retry evaluation
+            </button>
+        `;
+
+        document
+            .getElementById("retry-final-interview-evaluation")
+            .addEventListener("click", () => {
+                evaluateCompletedInterview(sessionId);
+            });
+
+    }
+
+}
+
+
+// ==========================================
 // SUBMIT INTERVIEW ANSWER
 // ==========================================
 
 async function submitInterviewAnswer() {
+
+    if (interviewSubmissionInProgress) return;
 
     const answerInput =
         document.getElementById("answer-input");
 
     if (!answerInput) return;
 
-    const answer = answerInput.value.trim();
+    const sessionId = activeSessionId;
+    const requestSignal = activeSessionController.signal;
+    const submitButton = document.getElementById("submit-answer");
+    interviewSubmissionInProgress = true;
+    let answer = "";
 
-    if (!answer) {
-        alert("Please enter or speak your answer first!");
-        return;
+    if (submitButton) {
+        submitButton.disabled = true;
+        submitButton.textContent = "Preparing your answer...";
     }
 
-    stopMicrophone();
-    stopSpeaking();
-
-    questionBox.innerHTML = `
-
-        <h2>Thank you for your response.</h2>
-
-        <br>
-
-        <p>
-            Your interviewer is considering your answer...
-        </p>
-
-    `;
-
     try {
+
+        await microphoneStartPromise;
+        if (!isCurrentSession(sessionId)) return;
+
+        await stopMicrophone();
+
+        if (!isCurrentSession(sessionId)) return;
+
+        answer = answerInput.value.trim();
+
+        if (!answer) {
+            if (submitButton) {
+                submitButton.disabled = false;
+                submitButton.textContent = "Submit Answer →";
+            }
+            alert("Please enter or speak your answer first!");
+            return;
+        }
+
+        stopSpeaking();
+
+        questionBox.innerHTML = `
+
+            <h2>Thank you for your response.</h2>
+
+            <br>
+
+            <p>
+                Your interviewer is considering your answer...
+            </p>
+
+        `;
 
         const response = await fetch("/api/interview-chat", {
 
@@ -1941,6 +2239,8 @@ async function submitInterviewAnswer() {
             headers: {
                 "Content-Type": "application/json"
             },
+
+            signal: requestSignal,
 
             body: JSON.stringify({
 
@@ -1971,6 +2271,8 @@ async function submitInterviewAnswer() {
 
         const data = await response.json();
 
+        if (!isCurrentSession(sessionId)) return;
+
         if (!data.reply) {
             throw new Error("No interviewer response received.");
         }
@@ -1995,7 +2297,15 @@ async function submitInterviewAnswer() {
 
         displayInterviewerMessage(data.reply);
 
+        if (interviewFinished) {
+            await evaluateCompletedInterview(sessionId);
+        }
+
     } catch (error) {
+
+        if (!isCurrentSession(sessionId) || error.name === "AbortError") {
+            return;
+        }
 
         questionBox.innerHTML = `
 
@@ -2031,6 +2341,12 @@ async function submitInterviewAnswer() {
             });
 
         console.error("Interview Error:", error);
+
+    } finally {
+
+        if (isCurrentSession(sessionId)) {
+            interviewSubmissionInProgress = false;
+        }
 
     }
 

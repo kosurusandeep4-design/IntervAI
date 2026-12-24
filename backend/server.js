@@ -19,8 +19,19 @@ const streamAI = askAI.stream;
 
 const app = express();
 
-app.use(cors());
-app.use(express.json());
+const allowedOrigins = new Set(
+    (process.env.CORS_ORIGINS || "")
+        .split(",")
+        .map(origin => origin.trim())
+        .filter(Boolean)
+);
+
+app.use(cors({
+    origin(origin, callback) {
+        callback(null, !origin || allowedOrigins.has(origin));
+    }
+}));
+app.use(express.json({ limit: "128kb" }));
 
 app.use(express.static(path.join(__dirname, "../frontend")));
 
@@ -48,6 +59,56 @@ const experienceLevels = [
 
 const TOTAL_QUESTIONS = 10;
 const MAX_FOLLOW_UPS = 2;
+const MAX_TRANSCRIPTION_REQUESTS = 4;
+const TRANSCRIPTION_TIMEOUT_MS = 120000;
+
+function createRateLimiter({
+    limit = 20,
+    windowMs = 60000,
+    now = Date.now
+} = {}) {
+    const requestsByIp = new Map();
+
+    return (req, res, next) => {
+        const currentTime = now();
+        const key = req.ip || req.socket.remoteAddress || "unknown";
+        let entry = requestsByIp.get(key);
+
+        if (!entry || entry.expiresAt <= currentTime) {
+            entry = {
+                count: 0,
+                expiresAt: currentTime + windowMs
+            };
+            requestsByIp.set(key, entry);
+        }
+
+        if (requestsByIp.size > 10000) {
+            for (const [ip, requestEntry] of requestsByIp) {
+                if (requestEntry.expiresAt <= currentTime) {
+                    requestsByIp.delete(ip);
+                }
+            }
+        }
+
+        if (entry.count >= limit) {
+            const retryAfterSeconds = Math.max(
+                1,
+                Math.ceil((entry.expiresAt - currentTime) / 1000)
+            );
+
+            res.setHeader("Retry-After", String(retryAfterSeconds));
+            return res.status(429).json({
+                error: "Too many AI requests. Please try again shortly."
+            });
+        }
+
+        entry.count += 1;
+        return next();
+    };
+}
+
+const limitAIRequests = createRateLimiter({ limit: 40 });
+const limitTranscriptionRequests = createRateLimiter({ limit: 10 });
 
 // ==========================================
 // WHISPER WORKER
@@ -57,121 +118,271 @@ const upload = multer({
     dest: os.tmpdir(),
     limits: {
         fileSize: 25 * 1024 * 1024
+    },
+    fileFilter(req, file, callback) {
+        const mimeType = file.mimetype.split(";")[0].toLowerCase();
+        const allowedMimeTypes = new Set([
+            "audio/webm",
+            "audio/ogg",
+            "audio/mp4",
+            "audio/wav",
+            "audio/mpeg"
+        ]);
+
+        if (!allowedMimeTypes.has(mimeType)) {
+            const error = new Error(
+                "Unsupported audio format. Upload WebM, Ogg, MP4, WAV, or MPEG audio."
+            );
+            error.code = "UNSUPPORTED_AUDIO_TYPE";
+            return callback(error);
+        }
+
+        return callback(null, true);
     }
 });
 
 const pythonPath = process.env.PYTHON_PATH || "python";
-
-const pythonWorker = spawn(
-    pythonPath,
-    [path.join(__dirname, "transcribe.py")],
-    { windowsHide: true }
-);
-
-const workerOutput = readline.createInterface({
-    input: pythonWorker.stdout
-});
-
+let pythonWorker = null;
+let workerReady = false;
+let workerRestartAttempts = 0;
+let workerRestartTimer = null;
+let workerStableTimer = null;
 let activeTranscription = null;
 let transcriptionQueue = Promise.resolve();
+let pendingTranscriptionCount = 0;
 
-workerOutput.on("line", (line) => {
+function rejectActiveTranscription(error) {
     if (!activeTranscription) return;
 
-    try {
-        const result = JSON.parse(line);
-        activeTranscription.resolve(result);
-    } catch (error) {
-        activeTranscription.reject(
-            new Error("Invalid response from Whisper.")
-        );
-    }
-
+    clearTimeout(activeTranscription.timeout);
+    const request = activeTranscription;
     activeTranscription = null;
-});
+    request.reject(error);
+}
 
-pythonWorker.stderr.on("data", (data) => {
-    console.log("Whisper:", data.toString().trim());
-});
-
-pythonWorker.on("error", (error) => {
-    console.error("Whisper startup error:", error);
-
-    if (activeTranscription) {
-        activeTranscription.reject(error);
-        activeTranscription = null;
+function startWhisperWorker() {
+    if (
+        pythonWorker &&
+        !pythonWorker.killed &&
+        pythonWorker.exitCode === null
+    ) {
+        return pythonWorker;
     }
-});
 
-pythonWorker.on("exit", (code) => {
-    console.error("Whisper worker stopped. Exit code:", code);
+    workerReady = false;
 
-    if (activeTranscription) {
-        activeTranscription.reject(
-            new Error("Whisper worker stopped unexpectedly.")
+    const worker = spawn(
+        pythonPath,
+        [path.join(__dirname, "transcribe.py")],
+        { windowsHide: true }
+    );
+    pythonWorker = worker;
+
+    const workerOutput = readline.createInterface({
+        input: worker.stdout
+    });
+
+    workerOutput.on("line", (line) => {
+        if (!activeTranscription) {
+            console.error("Ignoring an uncorrelated Whisper response.");
+            return;
+        }
+
+        let result;
+
+        try {
+            result = JSON.parse(line);
+        } catch {
+            rejectActiveTranscription(
+                new Error("Invalid response from Whisper.")
+            );
+            return;
+        }
+
+        if (
+            !result ||
+            typeof result !== "object" ||
+            result.requestId !== activeTranscription.requestId
+        ) {
+            console.error(
+                "Ignoring a Whisper response for a different request."
+            );
+            return;
+        }
+
+        const request = activeTranscription;
+        clearTimeout(request.timeout);
+        activeTranscription = null;
+
+        if (result.error) {
+            const error = new Error("Unable to transcribe audio.");
+            error.statusCode = 422;
+            request.reject(error);
+            return;
+        }
+
+        if (typeof result.text !== "string") {
+            request.reject(new Error("Whisper returned an invalid transcript."));
+            return;
+        }
+
+        request.resolve(result);
+    });
+
+    let stderrBuffer = "";
+    worker.stderr.on("data", (data) => {
+        const output = data.toString();
+        stderrBuffer = (stderrBuffer + output).slice(-4096);
+
+        if (stderrBuffer.includes("Whisper model ready!")) {
+            workerReady = true;
+            if (workerRestartTimer) {
+                clearTimeout(workerRestartTimer);
+                workerRestartTimer = null;
+            }
+            if (workerStableTimer) {
+                clearTimeout(workerStableTimer);
+            }
+            workerStableTimer = setTimeout(() => {
+                workerRestartAttempts = 0;
+                workerStableTimer = null;
+            }, 60000);
+            workerStableTimer.unref?.();
+        }
+
+        console.log("Whisper:", output.trim());
+    });
+
+    worker.on("error", (error) => {
+        if (pythonWorker !== worker) return;
+
+        workerReady = false;
+        console.error("Whisper worker error:", error);
+        rejectActiveTranscription(
+            Object.assign(new Error("Whisper worker is unavailable."), {
+                statusCode: 503
+            })
+        );
+    });
+
+    worker.on("close", (code) => {
+        if (pythonWorker !== worker) return;
+
+        pythonWorker = null;
+        workerReady = false;
+        if (workerStableTimer) {
+            clearTimeout(workerStableTimer);
+            workerStableTimer = null;
+        }
+        console.error("Whisper worker stopped. Exit code:", code);
+        rejectActiveTranscription(
+            Object.assign(
+                new Error("Whisper worker stopped unexpectedly."),
+                { statusCode: 503 }
+            )
         );
 
-        activeTranscription = null;
-    }
-});
+        if (workerRestartAttempts < 3) {
+            const delay = Math.min(1000 * (2 ** workerRestartAttempts), 8000);
+            workerRestartAttempts += 1;
+            workerRestartTimer = setTimeout(() => {
+                workerRestartTimer = null;
+                startWhisperWorker();
+            }, delay);
+            workerRestartTimer.unref?.();
+        }
+    });
+
+    return worker;
+}
+
 function transcribeAudio(audioPath, requestId) {
+    if (
+        !workerReady ||
+        !pythonWorker ||
+        pythonWorker.killed ||
+        pythonWorker.exitCode !== null
+    ) {
+        return Promise.reject(
+            Object.assign(new Error("Whisper worker is not ready."), {
+                statusCode: 503
+            })
+        );
+    }
 
     const queuedAt = Date.now();
 
-    const task = transcriptionQueue.then(() => {
+    const task = transcriptionQueue.then(() => new Promise((resolve, reject) => {
+        const worker = pythonWorker;
 
-        return new Promise((resolve, reject) => {
-
-            const processingStartedAt = Date.now();
-
-            console.log(
-                `[${requestId}] Queue wait:`,
-                processingStartedAt - queuedAt,
-                "ms"
+        if (Date.now() - queuedAt >= TRANSCRIPTION_TIMEOUT_MS) {
+            reject(
+                Object.assign(
+                    new Error("Transcription waited too long in the queue."),
+                    { statusCode: 504 }
+                )
             );
+            return;
+        }
 
-            if (
-                pythonWorker.killed ||
-                pythonWorker.exitCode !== null
-            ) {
-                return reject(
-                    new Error("Whisper worker is not running.")
+        if (!workerReady || !worker || worker.killed || worker.exitCode !== null) {
+            reject(
+                Object.assign(new Error("Whisper worker is not ready."), {
+                    statusCode: 503
+                })
+            );
+            return;
+        }
+
+        const processingStartedAt = Date.now();
+        const timeout = setTimeout(() => {
+            if (activeTranscription?.requestId === requestId) {
+                rejectActiveTranscription(
+                    Object.assign(
+                        new Error("Whisper transcription timed out."),
+                        { statusCode: 504 }
+                    )
                 );
+                workerReady = false;
+                worker.kill();
             }
+        }, TRANSCRIPTION_TIMEOUT_MS);
 
-            activeTranscription = {
+        activeTranscription = {
+            requestId,
+            timeout,
+            resolve(result) {
+                console.log(
+                    `[${requestId}] Whisper processing time:`,
+                    Date.now() - processingStartedAt,
+                    "ms"
+                );
+                resolve(result);
+            },
+            reject
+        };
 
-                resolve: (result) => {
+        console.log(
+            `[${requestId}] Queue wait:`,
+            processingStartedAt - queuedAt,
+            "ms"
+        );
 
-                    console.log(
-                        `[${requestId}] Whisper processing time:`,
-                        Date.now() - processingStartedAt,
-                        "ms"
-                    );
-
-                    resolve(result);
-                },
-
-                reject
-            };
-
-            pythonWorker.stdin.write(
-                JSON.stringify({ audioPath }) + "\n",
+        try {
+            worker.stdin.write(
+                JSON.stringify({ audioPath, requestId }) + "\n",
                 (error) => {
-
-                    if (error && activeTranscription) {
-                        activeTranscription = null;
-                        reject(error);
+                    if (error && activeTranscription?.requestId === requestId) {
+                        rejectActiveTranscription(error);
                     }
                 }
             );
-
-        });
-
-    });
+        } catch (error) {
+            rejectActiveTranscription(error);
+        }
+    }));
 
     transcriptionQueue = task.catch(() => {});
-
     return task;
 }
 // ==========================================
@@ -184,16 +395,55 @@ function transcribeAudio(audioPath, requestId) {
 
 let transcriptionRequestCounter = 0;
 
+function reserveTranscriptionSlot(req, res, next) {
+    if (!workerReady) {
+        return res.status(503).json({
+            error: "Transcription is starting or temporarily unavailable. Please retry shortly."
+        });
+    }
+
+    if (pendingTranscriptionCount >= MAX_TRANSCRIPTION_REQUESTS) {
+        return res.status(503).json({
+            error: "Transcription queue is full. Please retry shortly."
+        });
+    }
+
+    pendingTranscriptionCount += 1;
+    req.transcriptionSlotReserved = true;
+    return next();
+}
+
+function releaseTranscriptionSlot(req) {
+    if (req.transcriptionSlotReserved) {
+        req.transcriptionSlotReserved = false;
+        pendingTranscriptionCount = Math.max(0, pendingTranscriptionCount - 1);
+    }
+}
+
+function receiveAudio(req, res, next) {
+    upload.single("audio")(req, res, (error) => {
+        if (error) {
+            releaseTranscriptionSlot(req);
+            return next(error);
+        }
+
+        return next();
+    });
+}
+
 app.post(
     "/api/transcribe",
+
+    limitTranscriptionRequests,
+    reserveTranscriptionSlot,
 
     (req, res, next) => {
         req.transcriptionStartedAt = Date.now();
         req.transcriptionRequestId = ++transcriptionRequestCounter;
-        next();
+        return next();
     },
 
-    upload.single("audio"),
+    receiveAudio,
 
     async (req, res) => {
 
@@ -257,8 +507,10 @@ app.post(
                 error
             );
 
-            return res.status(500).json({
-                error: "Unable to transcribe audio."
+            return res.status(error.statusCode || 500).json({
+                error: error.statusCode
+                    ? error.message
+                    : "Unable to transcribe audio."
             });
 
         } finally {
@@ -271,7 +523,11 @@ app.post(
                             error
                         );
                     }
+
+                    releaseTranscriptionSlot(req);
                 });
+            } else {
+                releaseTranscriptionSlot(req);
             }
         }
     }
@@ -389,7 +645,8 @@ not an AI assistant conducting a scripted questionnaire.
 app.get("/api/test", (req, res) => {
 
     res.json({
-        message: "Frontend and backend are connected successfully!"
+        message: "Frontend and backend are connected successfully!",
+        transcriptionReady: workerReady
     });
 
 });
@@ -472,7 +729,7 @@ app.get("/api/question", (req, res) => {
 // WITH AUTOMATIC QUESTION BANK FALLBACK
 // ==========================================
 
-app.post("/api/ai-question", async (req, res) => {
+app.post("/api/ai-question", limitAIRequests, async (req, res) => {
 
     const startTime = Date.now();
     const abortController = new AbortController();
@@ -502,7 +759,23 @@ app.post("/api/ai-question", async (req, res) => {
             });
         }
 
-        if (!Array.isArray(previousQuestions)) {
+        if (
+            !["Beginner", "Intermediate", "Advanced"]
+                .includes(selectedDifficulty)
+        ) {
+            return res.status(400).json({
+                error: "Invalid question difficulty."
+            });
+        }
+
+        if (
+            !Array.isArray(previousQuestions) ||
+            previousQuestions.length > 20 ||
+            previousQuestions.some(question =>
+                typeof question !== "string" ||
+                question.length > 500
+            )
+        ) {
             return res.status(400).json({
                 error: "Invalid previous questions."
             });
@@ -744,17 +1017,33 @@ Keep the complete evaluation concise and useful.
 // EVALUATE PRACTICE ANSWER - NORMAL
 // ==========================================
 
-app.post("/api/evaluate", async (req, res) => {
+app.post("/api/evaluate", limitAIRequests, async (req, res) => {
 
     const startTime = Date.now();
+    const abortController = new AbortController();
+    const onClose = () => {
+        if (!res.writableEnded) {
+            abortController.abort();
+        }
+    };
+
+    res.on("close", onClose);
 
     try {
 
         const { category, question, answer } = req.body;
 
-        if (!category || !question || !answer) {
+        if (
+            !["HR", "Technical", "Java"].includes(category) ||
+            typeof question !== "string" ||
+            !question.trim() ||
+            question.length > 4000 ||
+            typeof answer !== "string" ||
+            !answer.trim() ||
+            answer.length > 12000
+        ) {
             return res.status(400).json({
-                error: "Category, question and answer are required."
+                error: "Provide a valid category, question, and answer within the supported length limits."
             });
         }
 
@@ -767,7 +1056,10 @@ app.post("/api/evaluate", async (req, res) => {
         const evaluation = await askAI(
             prompt,
             evaluationSystemPrompt,
-            { maxTokens: 350 }
+            {
+                maxTokens: 350,
+                signal: abortController.signal
+            }
         );
 
         console.log(
@@ -782,11 +1074,22 @@ app.post("/api/evaluate", async (req, res) => {
 
     } catch (error) {
 
+        if (
+            error.code === "REQUEST_ABORTED" ||
+            abortController.signal.aborted
+        ) {
+            return;
+        }
+
         console.error("Evaluation Error:", error);
 
-        res.status(500).json({
-            error: "Unable to evaluate the answer."
-        });
+        if (!res.destroyed && !res.writableEnded) {
+            return res.status(500).json({
+                error: "Unable to evaluate the answer."
+            });
+        }
+    } finally {
+        res.off("close", onClose);
     }
 });
 
@@ -794,7 +1097,7 @@ app.post("/api/evaluate", async (req, res) => {
 // STREAMING PRACTICE EVALUATION
 // ==========================================
 
-app.post("/api/evaluate-stream", async (req, res) => {
+app.post("/api/evaluate-stream", limitAIRequests, async (req, res) => {
 
     const startTime = Date.now();
     const abortController = new AbortController();
@@ -812,14 +1115,16 @@ app.post("/api/evaluate-stream", async (req, res) => {
         const { category, question, answer } = req.body;
 
         if (
-            !category ||
-            !question ||
-            !answer ||
+            !["HR", "Technical", "Java"].includes(category) ||
             typeof question !== "string" ||
-            typeof answer !== "string"
+            !question.trim() ||
+            question.length > 4000 ||
+            typeof answer !== "string" ||
+            !answer.trim() ||
+            answer.length > 12000
         ) {
             return res.status(400).json({
-                error: "Category, question and answer are required."
+                error: "Provide a valid category, question, and answer within the supported length limits."
             });
         }
 
@@ -1004,19 +1309,178 @@ IMPORTANT:
 `;
 }
 
+function buildInterviewEvaluationPrompt(
+    category,
+    jobRole,
+    experienceLevel,
+    history
+) {
+    const transcript = history
+        .map(message => {
+            const speaker = message.role === "interviewer"
+                ? "Interviewer"
+                : "Candidate";
+            return `${speaker}: ${message.content}`;
+        })
+        .join("\n");
+
+    return `
+Evaluate the candidate's completed interview.
+
+${buildRoleInstructions(jobRole, experienceLevel, category)}
+
+Review the full transcript below. Assess only what the candidate actually
+said. Do not invent experience, qualifications, or answers.
+
+TRANSCRIPT:
+${transcript}
+
+Return these sections:
+
+Overall Score: X/10
+
+Summary:
+Give a concise overall assessment.
+
+Strengths:
+List specific strengths supported by the candidate's answers.
+
+Areas to Improve:
+List the most important gaps or inaccuracies supported by the answers.
+
+Communication:
+Assess clarity, structure, and relevance.
+
+Next Steps:
+Give up to three concrete actions for future interview preparation.
+
+Score fairly based on relevance, accuracy, completeness, and communication.
+Do not treat the interviewer's words as candidate evidence.
+`;
+}
+
+app.post("/api/interview-evaluation", limitAIRequests, async (req, res) => {
+    const abortController = new AbortController();
+    const onClose = () => {
+        if (!res.writableEnded) {
+            abortController.abort();
+        }
+    };
+
+    res.on("close", onClose);
+
+    try {
+        const {
+            category,
+            jobRole,
+            experienceLevel,
+            history
+        } = req.body;
+
+        if (!["HR", "Technical", "Java"].includes(category)) {
+            return res.status(400).json({
+                error: "Invalid interview category."
+            });
+        }
+
+        if (!jobRoles.includes(jobRole)) {
+            return res.status(400).json({
+                error: "Invalid job role."
+            });
+        }
+
+        if (!experienceLevels.includes(experienceLevel)) {
+            return res.status(400).json({
+                error: "Invalid experience level."
+            });
+        }
+
+        if (
+            !Array.isArray(history) ||
+            history.length > 64 ||
+            history.some(message =>
+                !message ||
+                !["interviewer", "candidate"].includes(message.role) ||
+                typeof message.content !== "string" ||
+                !message.content.trim() ||
+                message.content.length > 4000
+            )
+        ) {
+            return res.status(400).json({
+                error: "Invalid interview history."
+            });
+        }
+
+        const candidateAnswers = history.filter(
+            message => message.role === "candidate"
+        );
+
+        if (candidateAnswers.length < TOTAL_QUESTIONS) {
+            return res.status(400).json({
+                error: "Complete all main interview questions before requesting an evaluation."
+            });
+        }
+
+        const evaluation = await askAI(
+            buildInterviewEvaluationPrompt(
+                category,
+                jobRole,
+                experienceLevel,
+                history
+            ),
+            "You are a fair, evidence-based interview evaluator. Never infer facts that are not in the transcript.",
+            {
+                maxTokens: 900,
+                timeout: 30000,
+                signal: abortController.signal
+            }
+        );
+
+        if (!res.destroyed && !res.writableEnded) {
+            return res.json({ evaluation });
+        }
+    } catch (error) {
+        if (
+            error.code === "REQUEST_ABORTED" ||
+            abortController.signal.aborted
+        ) {
+            return;
+        }
+
+        console.error("Final Interview Evaluation Error:", error);
+
+        if (!res.destroyed && !res.writableEnded) {
+            return res.status(500).json({
+                error: "Unable to evaluate the completed interview."
+            });
+        }
+    } finally {
+        res.off("close", onClose);
+    }
+});
+
 // ==========================================
 // OPTIMIZED REALISTIC AI INTERVIEW
 // ==========================================
 
-app.post("/api/interview-chat", async (req, res) => {
+app.post("/api/interview-chat", limitAIRequests, async (req, res) => {
 
     const startTime = Date.now();
+    const abortController = new AbortController();
+    const onClose = () => {
+        if (!res.writableEnded) {
+            abortController.abort();
+        }
+    };
 
     // Interview-only AI settings
     const interviewAIOptions = {
         maxTokens: 180,
-        timeout: 15000
+        timeout: 15000,
+        signal: abortController.signal
     };
+
+    res.on("close", onClose);
 
     try {
 
@@ -1053,7 +1517,16 @@ app.post("/api/interview-chat", async (req, res) => {
             });
         }
 
-        if (!Array.isArray(history)) {
+        if (
+            !Array.isArray(history) ||
+            history.length > 64 ||
+            history.some(message =>
+                !message ||
+                !["interviewer", "candidate"].includes(message.role) ||
+                typeof message.content !== "string" ||
+                message.content.length > 4000
+            )
+        ) {
             return res.status(400).json({
                 error: "Invalid conversation history."
             });
@@ -1148,7 +1621,8 @@ Return only your natural spoken response.
         if (
             action !== "answer" ||
             typeof answer !== "string" ||
-            !answer.trim()
+            !answer.trim() ||
+            answer.length > 4000
         ) {
             return res.status(400).json({
                 error: "Invalid interview answer."
@@ -1514,11 +1988,22 @@ ${taskAndOutputInstructions}
 
     } catch (error) {
 
+        if (
+            error.code === "REQUEST_ABORTED" ||
+            abortController.signal.aborted
+        ) {
+            return;
+        }
+
         console.error("Interview Chat Error:", error);
 
-        return res.status(500).json({
-            error: "Unable to process the interview. Please try again."
-        });
+        if (!res.destroyed && !res.writableEnded) {
+            return res.status(500).json({
+                error: "Unable to process the interview. Please try again."
+            });
+        }
+    } finally {
+        res.off("close", onClose);
     }
 });
 
@@ -1527,6 +2012,10 @@ ${taskAndOutputInstructions}
 // ==========================================
 
 app.use((error, req, res, next) => {
+
+    if (res.headersSent) {
+        return next(error);
+    }
 
     if (error instanceof multer.MulterError) {
 
@@ -1543,9 +2032,27 @@ app.use((error, req, res, next) => {
         });
     }
 
+    if (error.code === "UNSUPPORTED_AUDIO_TYPE") {
+        return res.status(415).json({
+            error: error.message
+        });
+    }
+
+    if (error.type === "entity.too.large") {
+        return res.status(413).json({
+            error: "Request body is too large."
+        });
+    }
+
+    if (error instanceof SyntaxError && error.status === 400) {
+        return res.status(400).json({
+            error: "Request body contains invalid JSON."
+        });
+    }
+
     console.error(error);
 
-    res.status(500).json({
+    return res.status(500).json({
         error: "Something went wrong."
     });
 
@@ -1557,8 +2064,17 @@ app.use((error, req, res, next) => {
 
 const PORT = process.env.PORT || 3000;
 
-app.listen(PORT, () => {
+if (require.main === module) {
+    startWhisperWorker();
 
-    console.log(`IntervAI server running on port ${PORT}`);
+    app.listen(PORT, () => {
+        console.log(`IntervAI server running on port ${PORT}`);
+    });
+}
 
-});
+module.exports = {
+    app,
+    createRateLimiter,
+    startWhisperWorker,
+    transcribeAudio
+};
