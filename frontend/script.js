@@ -581,8 +581,8 @@ function showOnboarding() {
     dialog.style.cssText =
         "max-width:min(540px,92vw);padding:26px;border:1px solid #dbe1ef;border-radius:16px;background:#fff;color:#111a3a;";
     dialog.innerHTML = `
-        <h2 id="intervai-onboarding-title">Welcome to IntervAI</h2>
-        <p>Practice Mode gives feedback after each answer. Interview Mode is a ten-question mock interview with feedback only after it ends.</p>
+        <h2 id="intervai-onboarding-title">Welcome to <span class="onboarding-brand-accent">IntervAI</span></h2>
+        <p><strong class="onboarding-mode-label onboarding-practice-label">Practice Mode</strong> gives feedback after each answer. <strong class="onboarding-mode-label onboarding-interview-label">Interview Mode</strong> is a ten-question mock interview with feedback only after it ends.</p>
         <p>You can type or record answers. Audio is sent to this app's server for Whisper transcription; interview answers and career coach messages are sent to Gemini when you request AI responses or evaluation.</p>
         <p>Completed activity and preferences stay in this browser only. Browser data can be cleared; it is not synchronized to other devices.</p>
         <label for="onboarding-category">Interview track</label>
