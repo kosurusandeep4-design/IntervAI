@@ -1,0 +1,51 @@
+import unittest
+from types import SimpleNamespace
+
+from transcribe import transcribe_request
+
+
+class FakeModel:
+    def transcribe(self, audio, **options):
+        self.audio = audio
+        self.options = options
+        return iter([
+            SimpleNamespace(text="  Hello "),
+            SimpleNamespace(text="world.  ")
+        ]), SimpleNamespace(language="en", duration=3.5)
+
+
+class TranscribeRequestTests(unittest.TestCase):
+    def test_returns_request_id_and_normalized_transcript(self):
+        model = FakeModel()
+
+        def decode_audio(path, sampling_rate):
+            self.assertEqual(path, "sample.webm")
+            self.assertEqual(sampling_rate, 16000)
+            return [0.1, 0.2]
+
+        result = transcribe_request(
+            {"requestId": 42, "audioPath": "sample.webm"},
+            model,
+            decode_audio
+        )
+
+        self.assertEqual(result["requestId"], 42)
+        self.assertEqual(result["text"], "Hello world.")
+        self.assertEqual(result["language"], "en")
+        self.assertEqual(result["duration"], 3.5)
+        self.assertEqual(model.options["language"], "en")
+
+    def test_returns_correlated_error_for_invalid_audio_path(self):
+        model = FakeModel()
+        result = transcribe_request(
+            {"requestId": 7, "audioPath": ""},
+            model,
+            lambda path, sampling_rate: []
+        )
+
+        self.assertEqual(result["requestId"], 7)
+        self.assertIn("audioPath", result["error"])
+
+
+if __name__ == "__main__":
+    unittest.main()

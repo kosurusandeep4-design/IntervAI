@@ -1,322 +1,274 @@
-
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-
-    <title>IntervAI | Your AI Interview Coach</title>
-
-    <meta name="description"
-        content="Practice real-world interviews with IntervAI. Improve your confidence, communication, and technical skills with AI-powered feedback.">
-
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="Practice interviews with role-aware questions, speech transcription, and evidence-based feedback.">
+    <meta name="theme-color" content="#f6f7fc">
+    <title>IntervAI — Interview preparation</title>
     <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="app.css">
 </head>
-
 <body>
-
-    <!-- Navigation -->
-    <nav class="navbar">
-
-        <a href="#home" class="logo">
-            Interv<span>AI.</span>
-        </a>
-
-        <div class="nav-links">
-            <a href="#home">Home</a>
-            <a href="#features">Features</a>
-            <a href="#interviews">Practice</a>
-            <a href="#about">About</a>
+    <div id="auth-shell" class="auth-shell">
+        <div class="auth-brand-panel">
+            <a class="brand brand-light" href="/" aria-label="IntervAI home">
+                <span class="brand-mark" aria-hidden="true">✦</span>
+                <span>Interv<span class="brand-accent">AI</span></span>
+            </a>
+            <div class="auth-brand-copy">
+                <p class="eyebrow eyebrow-light">PREPARE WITH PURPOSE</p>
+                <h1>Make your next interview feel familiar.</h1>
+                <p>Practice deliberately, build confidence, and keep your progress in one place.</p>
+            </div>
+            <div class="auth-trust-note">
+                <span class="trust-check" aria-hidden="true">✓</span>
+                Your interview data is scoped to your account when cloud sync is configured.
+            </div>
         </div>
 
-        <button class="login-btn" type="button">
-            Get Started <span>→</span>
-        </button>
+        <main class="auth-main">
+            <section id="auth-view-login" class="auth-card" data-auth-view="login" aria-labelledby="login-title">
+                <p class="eyebrow">WELCOME BACK</p>
+                <h2 id="login-title">Sign in to IntervAI</h2>
+                <p class="muted">Continue your interview preparation.</p>
+                <form id="login-form" novalidate>
+                    <label for="login-email">Email address</label>
+                    <input id="login-email" name="email" type="email" autocomplete="email" required maxlength="254">
+                    <label for="login-password">Password</label>
+                    <div class="password-control">
+                        <input id="login-password" name="password" type="password" autocomplete="current-password" required maxlength="128">
+                        <button class="password-toggle" type="button" data-toggle-password="login-password" aria-label="Show password">Show</button>
+                    </div>
+                    <div class="auth-inline-row">
+                        <label class="checkbox-label"><input id="remember-session" type="checkbox" checked> Keep me signed in</label>
+                        <button class="text-button" type="button" data-auth-show="recovery">Forgot password?</button>
+                    </div>
+                    <p class="form-status" id="login-status" role="status" aria-live="polite"></p>
+                    <button class="btn btn-primary auth-submit" type="submit">Sign in</button>
+                </form>
+                <p class="auth-switch">New to IntervAI? <button class="text-button" type="button" data-auth-show="signup">Create an account</button></p>
+            </section>
 
-    </nav>
+            <section id="auth-view-signup" class="auth-card" data-auth-view="signup" aria-labelledby="signup-title" hidden>
+                <p class="eyebrow">GET STARTED</p>
+                <h2 id="signup-title">Create your account</h2>
+                <p class="muted">Your name and email are used to manage your account.</p>
+                <form id="signup-form" novalidate>
+                    <label for="signup-name">Full name</label>
+                    <input id="signup-name" name="fullName" type="text" autocomplete="name" required maxlength="80">
+                    <label for="signup-email">Email address</label>
+                    <input id="signup-email" name="email" type="email" autocomplete="email" required maxlength="254">
+                    <label for="signup-password">Password</label>
+                    <div class="password-control">
+                        <input id="signup-password" name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="128">
+                        <button class="password-toggle" type="button" data-toggle-password="signup-password" aria-label="Show password">Show</button>
+                    </div>
+                    <label for="signup-confirm">Confirm password</label>
+                    <input id="signup-confirm" name="confirmPassword" type="password" autocomplete="new-password" required minlength="12" maxlength="128">
+                    <p class="field-help">Use 12–128 characters. Do not reuse a password from another site.</p>
+                    <p class="form-status" id="signup-status" role="status" aria-live="polite"></p>
+                    <button class="btn btn-primary auth-submit" type="submit">Create account</button>
+                </form>
+                <p class="auth-switch">Already registered? <button class="text-button" type="button" data-auth-show="login">Sign in</button></p>
+            </section>
 
+            <section id="auth-view-recovery" class="auth-card" data-auth-view="recovery" aria-labelledby="recovery-title" hidden>
+                <p class="eyebrow">ACCOUNT RECOVERY</p>
+                <h2 id="recovery-title">Reset your password</h2>
+                <p class="muted">If an account exists for the email, we will send a recovery link.</p>
+                <form id="recovery-form" novalidate>
+                    <label for="recovery-email">Email address</label>
+                    <input id="recovery-email" name="email" type="email" autocomplete="email" required maxlength="254">
+                    <p class="form-status" id="recovery-status" role="status" aria-live="polite"></p>
+                    <button class="btn btn-primary auth-submit" type="submit">Send recovery link</button>
+                </form>
+                <p class="auth-switch"><button class="text-button" type="button" data-auth-show="login">Back to sign in</button></p>
+            </section>
 
-    <!-- Hero Section -->
-    <main>
+            <section id="auth-view-reset" class="auth-card" data-auth-view="reset" aria-labelledby="reset-title" hidden>
+                <p class="eyebrow">SECURE YOUR ACCOUNT</p>
+                <h2 id="reset-title">Choose a new password</h2>
+                <p class="muted">The reset link must be valid and unexpired.</p>
+                <form id="reset-form" novalidate>
+                    <label for="reset-password">New password</label>
+                    <input id="reset-password" name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="128">
+                    <label for="reset-confirm">Confirm new password</label>
+                    <input id="reset-confirm" name="confirmPassword" type="password" autocomplete="new-password" required minlength="12" maxlength="128">
+                    <p class="form-status" id="reset-status" role="status" aria-live="polite"></p>
+                    <button class="btn btn-primary auth-submit" type="submit">Update password</button>
+                </form>
+            </section>
 
-        <section class="hero" id="home">
+            <section id="auth-view-message" class="auth-card" data-auth-view="message" aria-live="polite" hidden>
+                <p class="eyebrow">ACCOUNT STATUS</p>
+                <h2 id="auth-message-title">Check your email</h2>
+                <p id="auth-message-copy" class="muted"></p>
+                <p id="auth-message-status" class="form-status" role="status"></p>
+                <button class="btn btn-secondary" type="button" data-auth-show="login">Return to sign in</button>
+            </section>
 
-            <div class="hero-content">
+            <aside id="auth-configuration-notice" class="auth-notice" role="status" hidden></aside>
+            <p class="auth-footer-copy">By continuing, you agree to use this tool for interview practice. AI feedback is guidance, not a hiring decision.</p>
+        </main>
+    </div>
 
-                <div class="tagline">
-                    <span class="tagline-dot"></span>
-                    YOUR PERSONAL AI INTERVIEW COACH
-                </div>
-
-                <h1>
-                    Your next opportunity
-                    starts with
-                    <span>practice.</span>
-                </h1>
-
-                <p class="description">
-                    Prepare for real-world interviews with an AI interviewer.
-                    Practice answering questions, improve your confidence,
-                    and get feedback to become interview-ready.
-                </p>
-
-                <div class="hero-buttons">
-
-                    <button class="start-btn" type="button">
-                        Start Practicing <span>→</span>
-                    </button>
-
-                    <button class="interview-btn" type="button">
-                        Start Live Interview
-                        <span>↗</span>
-                    </button>
-
-                </div>
-
-                <div class="hero-trust">
-                    <span>✓</span> Free to practice
-                    <span>✓</span> AI-powered feedback
-                    <span>✓</span> Beginner friendly
-                </div>
-
+    <div id="app-shell" class="app-shell" hidden>
+        <aside id="app-sidebar" class="app-sidebar" aria-label="Application navigation">
+            <a class="brand" href="#dashboard" aria-label="IntervAI dashboard">
+                <span class="brand-mark" aria-hidden="true">✦</span>
+                <span>Interv<span class="brand-accent">AI</span></span>
+            </a>
+            <div class="sidebar-user">
+                <span class="avatar" id="sidebar-avatar" aria-hidden="true">I</span>
+                <span class="sidebar-user-copy">
+                    <strong id="sidebar-user-name">Candidate</strong>
+                    <small id="sidebar-user-email"></small>
+                </span>
             </div>
+            <nav class="app-nav" aria-label="Main menu">
+                <button type="button" data-screen-target="dashboard" class="nav-item is-active"><span aria-hidden="true">⌂</span>Dashboard</button>
+                <button type="button" data-screen-target="practice" class="nav-item"><span aria-hidden="true">✎</span>Practice Mode</button>
+                <button type="button" data-screen-target="interview" class="nav-item"><span aria-hidden="true">◉</span>Interview Mode</button>
+                <button type="button" data-screen-target="analytics" class="nav-item"><span aria-hidden="true">▥</span>Analytics</button>
+                <button type="button" data-screen-target="history" class="nav-item"><span aria-hidden="true">◷</span>History</button>
+                <button type="button" data-screen-target="achievements" class="nav-item"><span aria-hidden="true">◇</span>Achievements</button>
+                <button type="button" data-screen-target="chat" class="nav-item"><span aria-hidden="true">✧</span>AI Coach</button>
+            </nav>
+            <div class="sidebar-bottom">
+                <button type="button" data-screen-target="settings" class="nav-item"><span aria-hidden="true">⚙</span>Settings</button>
+                <p>Progress is based on your completed sessions.</p>
+            </div>
+        </aside>
 
+        <div class="app-main">
+            <header class="app-topbar">
+                <button id="mobile-menu-button" class="icon-button mobile-menu-button" type="button" aria-label="Open navigation" aria-expanded="false">☰</button>
+                <div>
+                    <p class="topbar-greeting">INTERVIEW PREPARATION</p>
+                    <h1 id="screen-title">Dashboard</h1>
+                </div>
+                <div class="topbar-actions">
+                    <span id="topbar-account-email" class="topbar-account-email"></span>
+                    <button type="button" data-screen-target="settings" class="icon-button" aria-label="Open settings">⚙</button>
+                </div>
+            </header>
 
-            <!-- AI Interviewer Preview -->
-            <div class="hero-visual">
-
-                <div class="visual-glow"></div>
-
-                <div class="hero-card">
-
-                    <div class="card-top">
-
-                        <div class="card-label">
-                            <span class="online-dot"></span>
-                            LIVE AI INTERVIEWER
+            <div id="app-notice" class="app-notice" role="status" aria-live="polite" hidden></div>
+            <main id="app-content" class="app-content">
+                <section class="app-screen is-visible" data-app-screen="dashboard" aria-labelledby="dashboard-title">
+                    <div class="welcome-row">
+                        <div>
+                            <p class="eyebrow">YOUR PREPARATION SPACE</p>
+                            <h2 id="dashboard-title">Welcome back, <span id="dashboard-user-name">Candidate</span></h2>
+                            <p class="muted">Choose a focused practice session or run a realistic mock interview.</p>
                         </div>
-
-                        <span class="card-menu">•••</span>
-
+                        <span class="sync-badge" id="sync-status">Checking account data…</span>
                     </div>
 
-                    <div class="ai-avatar">
-                        <div class="avatar-ring">
-                            <div class="avatar-inner">AI</div>
+                    <div class="dashboard-kpis">
+                        <article class="kpi-card"><span>Completed sessions</span><strong id="dashboard-session-count">—</strong><small>Saved activity</small></article>
+                        <article class="kpi-card"><span>Average score</span><strong id="dashboard-average-score">—</strong><small id="dashboard-score-context">No scored sessions yet</small></article>
+                        <article class="kpi-card"><span>Reviewed answers</span><strong id="dashboard-answer-count">—</strong><small>Completed sessions only</small></article>
+                        <article class="kpi-card"><span>Practice streak</span><strong id="dashboard-streak">—</strong><small>Consecutive active days</small></article>
+                    </div>
+
+                    <div class="dashboard-grid">
+                        <section class="panel dashboard-chart-panel" aria-labelledby="dashboard-trend-title">
+                            <div class="panel-heading"><div><p class="eyebrow">PERFORMANCE</p><h3 id="dashboard-trend-title">Recent score trend</h3></div><button type="button" class="text-button" data-screen-target="analytics">View analytics</button></div>
+                            <div id="dashboard-score-chart" class="score-chart" role="img" aria-label="Score trend from saved completed evaluations"></div>
+                            <p id="dashboard-chart-empty" class="empty-note">Complete an evaluated session to see your score trend.</p>
+                        </section>
+                        <section class="panel coach-focus-panel" aria-labelledby="coach-focus-title">
+                            <p class="eyebrow">AI COACH FOCUS</p>
+                            <h3 id="coach-focus-title">A useful next step</h3>
+                            <p id="coach-focus-copy" class="muted">Complete an evaluated session to receive a recommendation based on your real feedback.</p>
+                            <button type="button" class="btn btn-secondary" data-screen-target="chat">Ask the AI Coach</button>
+                        </section>
+                    </div>
+
+                    <section class="panel setup-panel" id="session-setup" aria-labelledby="setup-title">
+                        <div class="panel-heading"><div><p class="eyebrow">START A SESSION</p><h3 id="setup-title">Set your interview focus</h3></div></div>
+                        <div class="selection-grid" role="group" aria-label="Interview track">
+                            <button class="category-card" data-category="HR" type="button" aria-pressed="false"><span class="selection-icon" aria-hidden="true">HR</span><strong>HR &amp; behavioral</strong><small>Communication, teamwork, and career stories</small></button>
+                            <button class="category-card" data-category="Technical" type="button" aria-pressed="false"><span class="selection-icon" aria-hidden="true">&lt;/&gt;</span><strong>Technical</strong><small>Engineering concepts and problem solving</small></button>
+                            <button class="category-card" data-category="Java" type="button" aria-pressed="false"><span class="selection-icon" aria-hidden="true">J</span><strong>Java</strong><small>Java, OOP, collections, and concurrency</small></button>
                         </div>
+                        <div class="setup-fields">
+                            <div><label for="job-role">Target job role</label><select id="job-role"><option>Java Developer</option><option>Frontend Developer</option><option>Backend Developer</option><option>Data Analyst</option><option>Full Stack Developer</option></select></div>
+                            <div><label for="experience-level">Experience level</label><select id="experience-level"><option>Fresher</option><option>Intermediate</option><option>Experienced</option></select></div>
+                        </div>
+                        <p class="field-help">These selections shape the questions. You can change them before starting.</p>
+                        <div class="quick-start-actions">
+                            <button class="start-btn btn btn-primary" type="button">Start five-question Practice</button>
+                            <button class="interview-btn btn btn-secondary" type="button">Start ten-question Interview</button>
+                        </div>
+                    </section>
+
+                    <section class="panel recent-dashboard-panel">
+                        <div class="panel-heading"><div><p class="eyebrow">RECENT ACTIVITY</p><h3>Latest completed sessions</h3></div><button type="button" class="text-button" data-screen-target="history">Open history</button></div>
+                        <div id="dashboard-recent-sessions" class="compact-session-list"></div>
+                    </section>
+                </section>
+
+                <section class="app-screen" data-app-screen="practice" aria-labelledby="practice-screen-title" hidden>
+                    <div class="screen-intro"><p class="eyebrow">FOCUSED SKILL BUILDING</p><h2 id="practice-screen-title">Practice Mode</h2><p class="muted">Five questions. Helpful evaluation after each answer. Your score is based on the AI evaluation returned for that answer.</p></div>
+                    <div class="practice-layout">
+                        <aside class="panel instructions-panel"><h3>Your practice session</h3><ol><li>Select a track and target role on the Dashboard.</li><li>Answer by typing or recording your response.</li><li>Review the transcript before submitting.</li><li>Get feedback after every answer and a final report at the end.</li></ol><p class="privacy-callout">Practice responses and evaluations are sent to Gemini. Recorded audio is uploaded to this app's server for Whisper transcription and then removed from the temporary upload path.</p><button class="start-btn btn btn-primary" type="button">Start Practice</button></aside>
+                        <div id="practice-stage" class="session-stage"><div class="stage-placeholder"><span class="stage-icon" aria-hidden="true">✎</span><h3>Ready when you are</h3><p>Start Practice to receive your first role-aware question.</p></div></div>
                     </div>
+                </section>
 
-                    <h2>Meet Your AI Interviewer</h2>
-
-                    <p>
-                        Practice real interview conversations
-                        and receive instant feedback.
-                    </p>
-
-                    <div class="interviewer-status">
-                        <span></span>
-                        AI Interviewer Online
+                <section class="app-screen" data-app-screen="interview" aria-labelledby="interview-screen-title" hidden>
+                    <div class="screen-intro"><p class="eyebrow">REALISTIC MOCK INTERVIEW</p><h2 id="interview-screen-title">Interview Mode</h2><p class="muted">A professional interview simulation with no scoring, hints, or coaching until the interview is complete.</p></div>
+                    <div class="interview-layout">
+                        <aside class="panel interview-brief"><div class="interview-brief-mark" aria-hidden="true">◉</div><h3>Ten main questions</h3><p>Answer naturally. The interviewer may ask up to two relevant follow-ups per main question.</p><div class="interview-meta"><span id="interview-progress">Not started</span><span id="interview-timer">00:00</span></div><p class="privacy-callout">Your answers are sent to Gemini to continue the interview and generate the final evaluation after completion.</p><button class="interview-btn btn btn-primary" type="button">Start Interview</button></aside>
+                        <div id="interview-stage" class="session-stage"><div class="stage-placeholder"><span class="stage-icon" aria-hidden="true">◉</span><h3>Your interviewer is ready</h3><p>Choose your interview focus on the Dashboard, then start the simulation.</p></div></div>
                     </div>
+                </section>
 
-                    <div class="card-bottom">
-                        <span>INTERVIEW MODE</span>
-                        <strong>Ready when you are</strong>
+                <section class="app-screen" data-app-screen="analytics" aria-labelledby="analytics-title" hidden>
+                    <div class="screen-intro"><p class="eyebrow">YOUR PROGRESS</p><h2 id="analytics-title">Performance analytics</h2><p class="muted">Charts and recommendations are calculated only from completed, saved sessions.</p></div>
+                    <div id="intervai-analytics-content" class="analytics-content"></div>
+                </section>
+
+                <section id="activity" class="app-screen" data-app-screen="history" aria-labelledby="history-title" hidden>
+                    <div class="screen-intro"><p class="eyebrow">SAVED REPORTS</p><h2 id="history-title">Interview history</h2><p class="muted">Completed reports are linked to your account. Browser-local copies are retained until you choose to remove them.</p></div>
+                    <div class="panel activity-card">
+                        <div class="activity-header"><div><p class="eyebrow">COMPLETED SESSIONS</p><h3>All saved activity</h3></div><span class="activity-meta">Loading account history…</span></div>
+                        <div class="history-filters"><label for="history-search">Search reports</label><input id="history-search" type="search" placeholder="Search role, track, or feedback"><label for="history-mode-filter">Mode</label><select id="history-mode-filter"><option value="all">All modes</option><option value="practice">Practice</option><option value="interview">Interview</option></select></div>
+                        <p id="intervai-storage-status" class="status-text" role="status" aria-live="polite"></p>
+                        <div id="recent-activity-list" class="activity-list"></div>
                     </div>
-
-                </div>
-
-                <div class="floating-note note-one">
-                    <span class="note-icon">✦</span>
-                    Smart AI Feedback
-                </div>
-
-                <div class="floating-note note-two">
-                    <span class="note-icon">✓</span>
-                    Build Confidence
-                </div>
-
-            </div>
-
-        </section>
-
-
-        <!-- Features Section -->
-        <section class="features" id="features">
-
-            <div class="section-heading">
-                <span class="section-label">WHY INTERVAI?</span>
-
-                <h2>
-                    Prepare smarter.
-                    <span>Perform better.</span>
-                </h2>
-
-                <p>
-                    Everything you need to improve your interview skills
-                    in one place.
-                </p>
-            </div>
-
-            <div class="feature-container">
-
-                <article class="feature-card">
-                    <div class="feature-icon">✦</div>
-                    <h3>AI-Powered Interviews</h3>
-                    <p>
-                        Experience interactive mock interviews
-                        with an AI interviewer.
-                    </p>
-                </article>
-
-                <article class="feature-card">
-                    <div class="feature-icon">◉</div>
-                    <h3>Voice-Based Practice</h3>
-                    <p>
-                        Practice speaking naturally and improve
-                        your interview communication.
-                    </p>
-                </article>
-
-                <article class="feature-card">
-                    <div class="feature-icon">↗</div>
-                    <h3>Instant Feedback</h3>
-                    <p>
-                        Understand your strengths and identify
-                        areas where you can improve.
-                    </p>
-                </article>
-
-            </div>
-
-        </section>
-
-
-        <!-- Interview Categories -->
-        <section class="categories" id="interviews">
-
-            <div class="section-heading">
-
-                <span class="section-label">START YOUR JOURNEY</span>
-
-                <h2>
-                    Choose your
-                    <span>interview.</span>
-                </h2>
-
-                <p>
-                    Select an interview category and start
-                    building your confidence.
-                </p>
-
-            </div>
-
-
-            <div class="category-container">
-
-                <article class="category-card">
-
-                    <div class="category-icon">💼</div>
-
-                    <h3>HR Interview</h3>
-
-                    <p>
-                        Practice communication, personality,
-                        and common HR interview questions.
-                    </p>
-
-                    <span class="category-arrow">Explore →</span>
-
-                </article>
-
-
-                <article class="category-card">
-
-                    <div class="category-icon">⌘</div>
-
-                    <h3>Technical Interview</h3>
-
-                    <p>
-                        Test your technical knowledge,
-                        logical thinking, and problem-solving.
-                    </p>
-
-                    <span class="category-arrow">Explore →</span>
-
-                </article>
-
-
-                <article class="category-card">
-
-                    <div class="category-icon">☕</div>
-
-                    <h3>Java Interview</h3>
-
-                    <p>
-                        Prepare for Java programming,
-                        OOP concepts, and coding questions.
-                    </p>
-
-                    <span class="category-arrow">Explore →</span>
-
-                </article>
-
-            </div>
-
-        </section>
-
-
-        <!-- About Section -->
-        <section class="about" id="about">
-
-            <div class="about-content">
-
-                <span class="section-label">ABOUT INTERVAI</span>
-
-                <h2>
-                    Confidence comes from
-                    <span>preparation.</span>
-                </h2>
-
-                <p>
-                    IntervAI helps students and job seekers prepare
-                    for interviews through realistic AI-powered
-                    practice sessions. Our goal is to make interview
-                    preparation more accessible, practical, and effective.
-                </p>
-
-                <button class="start-btn about-btn" type="button">
-                    Start Your Practice <span>→</span>
-                </button>
-
-            </div>
-
-        </section>
-
-    </main>
-
-
-    <!-- Footer -->
-    <footer class="footer">
-
-        <a href="#home" class="logo">
-            Interv<span>AI.</span>
-        </a>
-
-        <p>
-            Practice today. Become interview-ready tomorrow.
-        </p>
-
-        <span class="copyright">
-            © 2026 IntervAI. Built for better interview preparation.
-        </span>
-
-    </footer>
-
-
-    <!-- Existing JavaScript -->
-    <script src="script.js"></script>
-
+                </section>
+
+                <section class="app-screen" data-app-screen="achievements" aria-labelledby="achievements-title" hidden>
+                    <div class="screen-intro"><p class="eyebrow">MILESTONES</p><h2 id="achievements-title">Achievements</h2><p class="muted">Milestones unlock only when your saved activity meets their stated requirements.</p></div>
+                    <div class="achievement-summary panel"><span class="achievement-emblem" aria-hidden="true">✦</span><div><p class="eyebrow">EARNED XP</p><strong id="achievement-xp">0 XP</strong><p id="achievement-streak" class="muted">0-day active streak</p></div></div>
+                    <div id="achievements-list" class="achievement-grid"></div>
+                </section>
+
+                <section class="app-screen" data-app-screen="chat" aria-labelledby="chat-title" hidden>
+                    <div class="screen-intro"><p class="eyebrow">CAREER COACH</p><h2 id="chat-title">AI Chat Buddy</h2><p class="muted">Ask for interview and career guidance. Your message is sent to Gemini only when you request a response.</p></div>
+                    <div id="chat-screen-mount"></div>
+                </section>
+
+                <section class="app-screen" data-app-screen="settings" aria-labelledby="settings-title" hidden>
+                    <div class="screen-intro"><p class="eyebrow">YOUR ACCOUNT</p><h2 id="settings-title">Settings &amp; privacy</h2><p class="muted">Manage your profile, preferences, sessions, and data choices.</p></div>
+                    <div class="settings-grid">
+                        <section class="panel settings-card"><p class="eyebrow">PROFILE</p><h3>Account details</h3><form id="profile-form"><label for="settings-full-name">Full name</label><input id="settings-full-name" name="fullName" maxlength="80" required><label for="settings-email">Account email</label><input id="settings-email" type="email" disabled aria-describedby="email-change-note"><small id="email-change-note" class="field-help">Changing your email requires provider verification and is not enabled here.</small><p id="profile-status" class="form-status" role="status"></p><button class="btn btn-secondary" type="submit">Save profile</button></form></section>
+                        <section class="panel settings-card"><p class="eyebrow">PREFERENCES</p><h3>Workspace preferences</h3><label for="theme-preference">Theme</label><select id="theme-preference"><option value="light">Light</option><option value="dark">Dark</option><option value="system">System</option></select><label for="language-preference">Language</label><select id="language-preference"><option value="en">English</option><option value="en-IN">English (India)</option></select><p class="field-help">Track, role, and experience are selected from the Dashboard and saved as preferences.</p><p id="preferences-status" class="form-status" role="status"></p><button id="save-preferences" class="btn btn-secondary" type="button">Save preferences</button></section>
+                        <section class="panel settings-card privacy-settings"><p class="eyebrow">DATA &amp; PRIVACY</p><h3>Where your information goes</h3><ul><li><strong>Supabase:</strong> account identity, preferences, completed interview reports, answers, and evaluations.</li><li><strong>Gemini:</strong> the question context, your submitted text answers, and conversation history needed for AI questions, feedback, and chat.</li><li><strong>Whisper:</strong> recorded audio is uploaded to this app's backend for transcription; temporary uploaded audio is removed after processing.</li><li><strong>This browser:</strong> migration source records, active-session drafts, preferences, and Chat Buddy history remain until you choose to clear them. They are not synced until migrated.</li></ul><p class="field-help">This app does not upload recorded audio directly to Gemini. Provider retention and processing terms still apply to data sent to those services.</p><button id="delete-cloud-history" class="btn btn-outline-danger" type="button">Delete account interview history</button><button id="clear-local-data-settings" class="btn btn-outline" type="button">Clear browser-local data</button><button id="delete-account" class="btn btn-danger" type="button">Delete account</button></section>
+                        <section class="panel settings-card account-actions"><p class="eyebrow">SESSION</p><h3>Sign out</h3><p class="muted">Signing out clears this browser's authentication cookies. Saved account reports are not deleted.</p><button id="logout-button" class="btn btn-secondary" type="button">Sign out</button></section>
+                    </div>
+                </section>
+            </main>
+            <footer class="app-footer"><span>IntervAI · Interview practice, not hiring advice</span><button type="button" data-screen-target="settings">Privacy &amp; settings</button></footer>
+        </div>
+        <div id="mobile-nav-scrim" class="mobile-nav-scrim" hidden></div>
+    </div>
+
+    <script src="auth.js" defer></script>
+    <script src="script.js" defer></script>
 </body>
-
 </html>

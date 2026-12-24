@@ -1,10 +1,7 @@
-
+import json
 import os
 import sys
-import json
 import time
-from faster_whisper import WhisperModel
-from faster_whisper.audio import decode_audio
 
 
 def get_cpu_threads():
@@ -27,31 +24,16 @@ def get_cpu_threads():
     return max(1, min(os.cpu_count() or 4, 8))
 
 
-cpu_threads = get_cpu_threads()
+def transcribe_request(request, model, decode_audio_fn):
+    request_id = request.get("requestId") if isinstance(request, dict) else None
 
-print(
-    f"Loading Whisper model (base, cpu, int8, cpu_threads={cpu_threads})...",
-    file=sys.stderr,
-    flush=True
-)
-
-model = WhisperModel(
-    "base",
-    device="cpu",
-    compute_type="int8",
-    cpu_threads=cpu_threads,
-    num_workers=1
-)
-
-print("Whisper model ready!", file=sys.stderr, flush=True)
-
-for line in sys.stdin:
     try:
-        request = json.loads(line)
-        audio_path = request["audioPath"]
+        audio_path = request.get("audioPath")
+        if not isinstance(audio_path, str) or not audio_path.strip():
+            raise ValueError("audioPath must be a non-empty string.")
 
         decode_start = time.perf_counter()
-        audio = decode_audio(audio_path, sampling_rate=16000)
+        audio = decode_audio_fn(audio_path, sampling_rate=16000)
         decode_s = time.perf_counter() - decode_start
 
         transcribe_start = time.perf_counter()
@@ -65,15 +47,14 @@ for line in sys.stdin:
             vad_filter=True,
             condition_on_previous_text=False
         )
-
         transcript = " ".join(
             segment.text.strip()
             for segment in segments
         ).strip()
         transcribe_s = time.perf_counter() - transcribe_start
 
-        total_s = decode_s + transcribe_s
         duration_s = info.duration or 0.0
+        total_s = decode_s + transcribe_s
         rtf = (total_s / duration_s) if duration_s > 0 else 0.0
 
         print(
@@ -86,13 +67,53 @@ for line in sys.stdin:
             flush=True
         )
 
-        print(json.dumps({
+        return {
+            "requestId": request_id,
             "text": transcript,
             "language": info.language,
             "duration": info.duration
-        }), flush=True)
-
+        }
     except Exception as error:
-        print(json.dumps({
+        return {
+            "requestId": request_id,
             "error": str(error)
-        }), flush=True)
+        }
+
+
+def main():
+    from faster_whisper import WhisperModel
+    from faster_whisper.audio import decode_audio
+
+    cpu_threads = get_cpu_threads()
+    print(
+        f"Loading Whisper model (base, cpu, int8, cpu_threads={cpu_threads})...",
+        file=sys.stderr,
+        flush=True
+    )
+
+    model = WhisperModel(
+        "base",
+        device="cpu",
+        compute_type="int8",
+        cpu_threads=cpu_threads,
+        num_workers=1
+    )
+
+    print("Whisper model ready!", file=sys.stderr, flush=True)
+
+    for line in sys.stdin:
+        try:
+            request = json.loads(line)
+        except json.JSONDecodeError:
+            print(json.dumps({
+                "requestId": None,
+                "error": "Invalid worker request JSON."
+            }), flush=True)
+            continue
+
+        result = transcribe_request(request, model, decode_audio)
+        print(json.dumps(result), flush=True)
+
+
+if __name__ == "__main__":
+    main()
