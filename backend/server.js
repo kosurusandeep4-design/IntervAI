@@ -747,6 +747,8 @@ app.post("/api/ai-question", limitAIRequests, async (req, res) => {
         const {
             category,
             difficulty,
+            jobRole = "Java Developer",
+            experienceLevel = "Fresher",
             previousQuestions = []
         } = req.body;
 
@@ -765,6 +767,18 @@ app.post("/api/ai-question", limitAIRequests, async (req, res) => {
         ) {
             return res.status(400).json({
                 error: "Invalid question difficulty."
+            });
+        }
+
+        if (!jobRoles.includes(jobRole)) {
+            return res.status(400).json({
+                error: "Invalid job role."
+            });
+        }
+
+        if (!experienceLevels.includes(experienceLevel)) {
+            return res.status(400).json({
+                error: "Invalid experience level."
             });
         }
 
@@ -811,6 +825,8 @@ Generate exactly ONE fresh interview question.
 
 Category: ${selectedCategory}
 Difficulty: ${selectedDifficulty}
+
+${buildRoleInstructions(jobRole, experienceLevel, selectedCategory)}
 
 Previously asked questions:
 ${validPreviousQuestions.map((q, i) =>
@@ -995,11 +1011,15 @@ Mention the most important missing or incorrect points.
 Communication Feedback:
 Briefly assess clarity and structure.
 
+STAR Assessment:
+For behavioral questions, briefly assess Situation, Task, Action, and Result.
+For non-behavioral questions, write "Not applicable."
+
 Better Answer:
 Give a simple, accurate and professional improved answer.
 
 Recommendation:
-Give one specific improvement action.
+Give one specific, actionable improvement suggestion.
 
 Scoring:
 - 0-2: Incorrect, irrelevant or almost no answer.
@@ -1009,7 +1029,8 @@ Scoring:
 - 9-10: Accurate, relevant and complete.
 
 Be fair. Do not give high scores to vague answers.
-Keep the complete evaluation concise and useful.
+Use the same criteria for every answer. Keep the complete evaluation concise
+and useful. Treat this as practice guidance, not an objective measure of ability.
 `;
 }
 
@@ -1339,6 +1360,16 @@ Return these sections:
 
 Overall Score: X/10
 
+Communication: X/10
+
+Role Knowledge: X/10
+
+Answer Quality: X/10
+
+Confidence Signals: X/10
+Score only observable evidence of clear, composed communication in the text
+transcript. Do not claim to measure the candidate's internal confidence.
+
 Summary:
 Give a concise overall assessment.
 
@@ -1351,10 +1382,19 @@ List the most important gaps or inaccuracies supported by the answers.
 Communication:
 Assess clarity, structure, and relevance.
 
+Question Review:
+For each main question and follow-up, give a concise evidence-based note on
+the candidate's answer. Do not grade follow-up answers as separate main topics.
+
 Next Steps:
 Give up to three concrete actions for future interview preparation.
 
-Score fairly based on relevance, accuracy, completeness, and communication.
+Suggested Next Practice:
+Suggest one relevant track or topic based on gaps actually present in the
+transcript.
+
+Score fairly based on relevance, accuracy, completeness, role knowledge, and
+communication. Confidence Signals are only an estimate from written wording.
 Do not treat the interviewer's words as candidate evidence.
 `;
 }
@@ -1421,6 +1461,30 @@ app.post("/api/interview-evaluation", limitAIRequests, async (req, res) => {
             });
         }
 
+        const taggedMainQuestions = new Set(
+            history
+                .filter(message =>
+                    message.role === "interviewer" &&
+                    message.kind === "main" &&
+                    Number.isInteger(message.questionNumber) &&
+                    message.questionNumber >= 1 &&
+                    message.questionNumber <= TOTAL_QUESTIONS
+                )
+                .map(message => message.questionNumber)
+        );
+        const hasProgressMetadata = history.some(message =>
+            ["main", "follow-up", "complete"].includes(message.kind)
+        );
+
+        if (
+            hasProgressMetadata &&
+            taggedMainQuestions.size !== TOTAL_QUESTIONS
+        ) {
+            return res.status(400).json({
+                error: "The interview transcript does not contain all ten main questions."
+            });
+        }
+
         const evaluation = await askAI(
             buildInterviewEvaluationPrompt(
                 category,
@@ -1452,6 +1516,127 @@ app.post("/api/interview-evaluation", limitAIRequests, async (req, res) => {
         if (!res.destroyed && !res.writableEnded) {
             return res.status(500).json({
                 error: "Unable to evaluate the completed interview."
+            });
+        }
+    } finally {
+        res.off("close", onClose);
+    }
+});
+
+app.post("/api/chat-buddy", limitAIRequests, async (req, res) => {
+    const abortController = new AbortController();
+    const onClose = () => {
+        if (!res.writableEnded) {
+            abortController.abort();
+        }
+    };
+
+    res.on("close", onClose);
+
+    try {
+        const {
+            message,
+            history = [],
+            jobRole = "Java Developer",
+            experienceLevel = "Fresher"
+        } = req.body;
+
+        if (
+            typeof message !== "string" ||
+            !message.trim() ||
+            message.length > 4000
+        ) {
+            return res.status(400).json({
+                error: "Enter a message of 1 to 4,000 characters."
+            });
+        }
+
+        if (!jobRoles.includes(jobRole)) {
+            return res.status(400).json({
+                error: "Invalid job role."
+            });
+        }
+
+        if (!experienceLevels.includes(experienceLevel)) {
+            return res.status(400).json({
+                error: "Invalid experience level."
+            });
+        }
+
+        if (
+            !Array.isArray(history) ||
+            history.length > 20 ||
+            history.some(item =>
+                !item ||
+                !["user", "assistant"].includes(item.role) ||
+                typeof item.content !== "string" ||
+                !item.content.trim() ||
+                item.content.length > 2000
+            )
+        ) {
+            return res.status(400).json({
+                error: "Invalid career coach conversation."
+            });
+        }
+
+        if (!process.env.GEMINI_API_KEY) {
+            return res.status(503).json({
+                error: "The career coach is not configured on the server."
+            });
+        }
+
+        const conversation = history
+            .slice(-12)
+            .map(item =>
+                `${item.role === "assistant" ? "Career coach" : "User"}: ${item.content}`
+            )
+            .join("\n");
+
+        const reply = await askAI(
+            `You are IntervAI's practical, supportive career coach.
+
+Help the user prepare for interviews and make career decisions. Tailor advice
+to the role (${jobRole}) and experience level (${experienceLevel}). Be clear,
+professional, and concise. Ask a clarifying question when needed. Do not claim
+to know facts about the user that are not in the conversation. Do not present
+practice scores as objective measures of ability. If a request is outside
+career or interview preparation, briefly redirect to supported topics.
+
+Recent conversation:
+${conversation || "No previous messages."}
+
+Latest user message:
+${message.trim()}
+
+Reply directly to the user; do not include a role label.`,
+            "You are a career coach. Provide practical, honest guidance without inventing user facts.",
+            {
+                maxTokens: 700,
+                timeout: 30000,
+                signal: abortController.signal
+            }
+        );
+
+        if (!reply || !reply.trim()) {
+            throw new Error("Empty career coach response.");
+        }
+
+        if (!res.destroyed && !res.writableEnded) {
+            return res.json({ reply: reply.trim() });
+        }
+    } catch (error) {
+        if (
+            error.code === "REQUEST_ABORTED" ||
+            abortController.signal.aborted
+        ) {
+            return;
+        }
+
+        console.error("Career Coach Error:", error);
+
+        if (!res.destroyed && !res.writableEnded) {
+            return res.status(503).json({
+                error: "The career coach is temporarily unavailable. Please try again."
             });
         }
     } finally {
@@ -1555,6 +1740,68 @@ app.post("/api/interview-chat", limitAIRequests, async (req, res) => {
             });
         }
 
+        const priorCandidateAnswers = history.filter(
+            message => message.role === "candidate"
+        ).length;
+        const minimumPriorAnswers = currentNumber - 1;
+        const maximumPriorAnswers =
+            minimumPriorAnswers * (MAX_FOLLOW_UPS + 1);
+        const interviewerMessages = history.filter(
+            message => message.role === "interviewer"
+        );
+        const lastInterviewerMessage =
+            interviewerMessages[interviewerMessages.length - 1];
+        const hasStateMetadata = interviewerMessages.some(message =>
+            ["main", "follow-up", "complete"].includes(message.kind)
+        );
+
+        if (action !== "start" && !lastInterviewerMessage) {
+            return res.status(409).json({
+                error: "Start the interview before submitting an answer."
+            });
+        }
+
+        if (
+            priorCandidateAnswers < minimumPriorAnswers ||
+            priorCandidateAnswers > maximumPriorAnswers
+        ) {
+            return res.status(409).json({
+                error: "Interview progress is out of sync. Please resume from the latest interviewer question."
+            });
+        }
+
+        if (
+            lastInterviewerMessage &&
+            Number.isInteger(lastInterviewerMessage.questionNumber) &&
+            lastInterviewerMessage.questionNumber !== currentNumber
+        ) {
+            return res.status(409).json({
+                error: "Interview question progress is out of sync. Please resume from the latest interviewer question."
+            });
+        }
+
+        if (hasStateMetadata) {
+            const recordedFollowUps = interviewerMessages.filter(message =>
+                message.kind === "follow-up" &&
+                message.questionNumber === currentNumber
+            ).length;
+            const currentMainQuestion = interviewerMessages.some(message =>
+                message.kind === "main" &&
+                message.questionNumber === currentNumber
+            );
+
+            if (
+                !lastInterviewerMessage ||
+                lastInterviewerMessage.kind === "complete" ||
+                !currentMainQuestion ||
+                recordedFollowUps !== currentFollowUpCount
+            ) {
+                return res.status(409).json({
+                    error: "Interview state is out of sync. Please resume from the latest interviewer question."
+                });
+            }
+        }
+
         const roleInstructions = buildRoleInstructions(
             jobRole,
             experienceLevel,
@@ -1608,6 +1855,7 @@ Return only your natural spoken response.
                 questionNumber: 1,
                 followUpCount: 0,
                 finished: false,
+                transition: "main",
                 jobRole,
                 experienceLevel,
                 category
@@ -1639,28 +1887,26 @@ Return only your natural spoken response.
             typeof message.content === "string"
         );
 
-        // ==================================
-        // QUESTION 10: END INTERVIEW
-        // ==================================
+        const closingReply =
+            "Thank you for your time and for participating in this interview. It was a pleasure speaking with you. We wish you all the best in your career!";
 
-        if (currentNumber === TOTAL_QUESTIONS) {
+        const completeInterview = () => res.json({
+            reply: closingReply,
+            questionNumber: TOTAL_QUESTIONS,
+            followUpCount: currentFollowUpCount,
+            finished: true,
+            transition: "complete",
+            jobRole,
+            experienceLevel,
+            category
+        });
 
-            const finalReply =
-                "Thank you for your time and for participating in this interview. It was a pleasure speaking with you. We wish you all the best in your career!";
-
-            console.log(
-                "Interview completed without another AI request."
-            );
-
-            return res.json({
-                reply: finalReply,
-                questionNumber: TOTAL_QUESTIONS,
-                followUpCount: 0,
-                finished: true,
-                jobRole,
-                experienceLevel,
-                category
-            });
+        if (
+            currentNumber === TOTAL_QUESTIONS &&
+            currentFollowUpCount >= MAX_FOLLOW_UPS
+        ) {
+            console.log("Interview completed after the final-question follow-up limit.");
+            return completeInterview();
         }
 
         // ==================================
@@ -1698,7 +1944,16 @@ Return only your natural spoken response.
         const mustMoveToNextQuestion =
             currentFollowUpCount >= MAX_FOLLOW_UPS;
 
-        const followUpInstructions = mustMoveToNextQuestion
+        const followUpInstructions = currentNumber === TOTAL_QUESTIONS
+            ? `
+FINAL MAIN QUESTION.
+
+The candidate has answered main question ${TOTAL_QUESTIONS}. Do not start
+another main question. You may ask a relevant follow-up only if the answer
+needs clarification and the follow-up limit has not been reached. Otherwise,
+end the interview professionally.
+`
+            : mustMoveToNextQuestion
             ? `
 FOLLOW-UP LIMIT REACHED.
 
@@ -1717,7 +1972,38 @@ Otherwise, choose NEXT_QUESTION.
 Never exceed the follow-up limit.
 `;
 
-        const taskAndOutputInstructions = mustMoveToNextQuestion
+        const taskAndOutputInstructions = currentNumber === TOTAL_QUESTIONS
+            ? `
+YOUR TASK:
+
+Choose exactly one action:
+
+DECISION: FOLLOW_UP
+Ask one relevant, specific follow-up to the candidate's latest answer.
+Use only while fewer than ${MAX_FOLLOW_UPS} follow-ups have been asked for
+this main question.
+
+DECISION: END_INTERVIEW
+Use when the answer has been explored sufficiently or no useful follow-up
+is needed. End with a brief, professional thank-you. Do not ask another
+question.
+
+STRICT RULES:
+1. The ten main questions are complete; do not ask an eleventh.
+2. Never exceed ${MAX_FOLLOW_UPS} follow-ups for this main question.
+3. Never evaluate, coach, score, or give feedback.
+4. Do not invent candidate experience.
+5. Keep the response concise and professional.
+
+OUTPUT FORMAT:
+First line must contain exactly one marker:
+DECISION: FOLLOW_UP
+OR
+DECISION: END_INTERVIEW
+
+On the next line, write your natural spoken response.
+`
+            : mustMoveToNextQuestion
             ? `
 YOUR TASK:
 
@@ -1865,7 +2151,7 @@ ${taskAndOutputInstructions}
         } else {
 
             const decisionMatch = aiResponse.match(
-                /^\s*DECISION:\s*(FOLLOW_UP|NEXT_QUESTION|FINISH)\b/i
+                /^\s*DECISION:\s*(FOLLOW_UP|NEXT_QUESTION|FINISH|END_INTERVIEW)\b/i
             );
 
             if (!decisionMatch) {
@@ -1882,11 +2168,11 @@ ${taskAndOutputInstructions}
 
             decision = decisionMatch[1].toUpperCase();
 
-            // ==================================
-            // PREVENT EARLY INTERVIEW ENDING
-            // ==================================
-
-            if (decision === "FINISH") {
+            if (
+                decision === "FINISH" ||
+                (decision === "END_INTERVIEW" &&
+                    currentNumber !== TOTAL_QUESTIONS)
+            ) {
 
                 return res.status(503).json({
                     error: "The interview is not complete yet. Please try again."
@@ -1901,7 +2187,7 @@ ${taskAndOutputInstructions}
 
         const reply = aiResponse
             .replace(
-                /^\s*DECISION:\s*(FOLLOW_UP|NEXT_QUESTION|FINISH)\b\s*/i,
+                /^\s*DECISION:\s*(FOLLOW_UP|NEXT_QUESTION|FINISH|END_INTERVIEW)\b\s*/i,
                 ""
             )
             .trim();
@@ -1941,6 +2227,7 @@ ${taskAndOutputInstructions}
                 questionNumber: currentNumber,
                 followUpCount: nextFollowUpCount,
                 finished: false,
+                transition: "follow-up",
                 jobRole,
                 experienceLevel,
                 category
@@ -1952,6 +2239,10 @@ ${taskAndOutputInstructions}
         // ==================================
 
         if (decision === "NEXT_QUESTION") {
+
+            if (currentNumber === TOTAL_QUESTIONS) {
+                return completeInterview();
+            }
 
             const nextQuestionNumber =
                 currentNumber + 1;
@@ -1978,10 +2269,16 @@ ${taskAndOutputInstructions}
                 questionNumber: nextQuestionNumber,
                 followUpCount: 0,
                 finished: false,
+                transition: "main",
                 jobRole,
                 experienceLevel,
                 category
             });
+        }
+
+        if (decision === "END_INTERVIEW" && currentNumber === TOTAL_QUESTIONS) {
+            console.log("Interview completed after the final question.");
+            return completeInterview();
         }
 
         throw new Error("Unexpected interview decision.");

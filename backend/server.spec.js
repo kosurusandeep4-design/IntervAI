@@ -179,6 +179,207 @@ describe("final interview evaluation API", () => {
     });
 });
 
+describe("role-targeted practice questions", () => {
+    it("includes the selected role and experience in the AI prompt", async () => {
+        const mockFetch = vi.fn().mockResolvedValue(new Response(
+            JSON.stringify({
+                candidates: [{
+                    content: {
+                        parts: [{ text: "How would you make an API idempotent?" }]
+                    }
+                }]
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+        ));
+        vi.stubEnv("GEMINI_API_KEY", "mock-gemini-key");
+        vi.stubGlobal("fetch", mockFetch);
+
+        const response = await requestJson("/api/ai-question", "POST", {
+            category: "Technical",
+            difficulty: "Intermediate",
+            jobRole: "Backend Developer",
+            experienceLevel: "Experienced",
+            previousQuestions: []
+        });
+
+        expect(response.status).toBe(200);
+        expect(response.body.question)
+            .toBe("How would you make an API idempotent?");
+        const requestBody = JSON.parse(mockFetch.mock.calls[0][1].body);
+        expect(requestBody.contents[0].parts[0].text)
+            .toContain("JOB ROLE: Backend Developer");
+        expect(requestBody.contents[0].parts[0].text)
+            .toContain("EXPERIENCE LEVEL: Experienced");
+    });
+});
+
+describe("career coach API", () => {
+    it("uses the mocked AI provider and returns a real coach response", async () => {
+        const mockFetch = vi.fn().mockResolvedValue(new Response(
+            JSON.stringify({
+                candidates: [{
+                    content: {
+                        parts: [{ text: "Use a concise STAR example." }]
+                    }
+                }]
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+        ));
+        vi.stubEnv("GEMINI_API_KEY", "mock-gemini-key");
+        vi.stubGlobal("fetch", mockFetch);
+
+        const response = await requestJson("/api/chat-buddy", "POST", {
+            message: "How can I structure a behavioral answer?",
+            history: [],
+            jobRole: "Backend Developer",
+            experienceLevel: "Intermediate"
+        });
+
+        expect(response.status).toBe(200);
+        expect(response.body.reply).toBe("Use a concise STAR example.");
+        expect(mockFetch).toHaveBeenCalledOnce();
+    });
+
+    it("reports a missing server AI key without calling the provider", async () => {
+        const mockFetch = vi.fn();
+        vi.stubEnv("GEMINI_API_KEY", "");
+        vi.stubGlobal("fetch", mockFetch);
+
+        const response = await requestJson("/api/chat-buddy", "POST", {
+            message: "Help me prepare.",
+            history: [],
+            jobRole: "Backend Developer",
+            experienceLevel: "Intermediate"
+        });
+
+        expect(response.status).toBe(503);
+        expect(response.body.error).toContain("not configured");
+        expect(mockFetch).not.toHaveBeenCalled();
+    });
+});
+
+describe("interview progression state machine", () => {
+    it("allows a relevant follow-up on the tenth main question", async () => {
+        const mockFetch = vi.fn().mockResolvedValue(new Response(
+            JSON.stringify({
+                candidates: [{
+                    content: {
+                        parts: [{
+                            text: "DECISION: FOLLOW_UP\nWhat was your specific contribution?"
+                        }]
+                    }
+                }]
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+        ));
+        vi.stubEnv("GEMINI_API_KEY", "mock-gemini-key");
+        vi.stubGlobal("fetch", mockFetch);
+
+        const response = await requestJson("/api/interview-chat", "POST", {
+            action: "answer",
+            category: "Technical",
+            jobRole: "Backend Developer",
+            experienceLevel: "Intermediate",
+            history: interviewHistory(),
+            answer: "I helped improve the service reliability.",
+            questionNumber: 10,
+            followUpCount: 0
+        });
+
+        expect(response.status).toBe(200);
+        expect(response.body.reply)
+            .toBe("What was your specific contribution?");
+        expect(response.body.questionNumber).toBe(10);
+        expect(response.body.followUpCount).toBe(1);
+        expect(response.body.finished).toBe(false);
+    });
+
+    it("does not allow the AI to end an interview before question ten", async () => {
+        const mockFetch = vi.fn().mockResolvedValue(new Response(
+            JSON.stringify({
+                candidates: [{
+                    content: {
+                        parts: [{ text: "DECISION: END_INTERVIEW\nThank you." }]
+                    }
+                }]
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+        ));
+        vi.stubEnv("GEMINI_API_KEY", "mock-gemini-key");
+        vi.stubGlobal("fetch", mockFetch);
+
+        const response = await requestJson("/api/interview-chat", "POST", {
+            action: "answer",
+            category: "Technical",
+            jobRole: "Backend Developer",
+            experienceLevel: "Intermediate",
+            history: interviewHistory(8),
+            answer: "I would improve the system gradually.",
+            questionNumber: 9,
+            followUpCount: 0
+        });
+
+        expect(response.status).toBe(503);
+        expect(response.body.finished).not.toBe(true);
+    });
+
+    it("rejects a client that jumps ahead of its conversation history", async () => {
+        const mockFetch = vi.fn();
+        vi.stubEnv("GEMINI_API_KEY", "mock-gemini-key");
+        vi.stubGlobal("fetch", mockFetch);
+
+        const response = await requestJson("/api/interview-chat", "POST", {
+            action: "answer",
+            category: "Technical",
+            jobRole: "Backend Developer",
+            experienceLevel: "Intermediate",
+            history: [{
+                role: "interviewer",
+                content: "How do you design a resilient API?"
+            }],
+            answer: "I would define retries and idempotency.",
+            questionNumber: 10,
+            followUpCount: 0
+        });
+
+        expect(response.status).toBe(409);
+        expect(mockFetch).not.toHaveBeenCalled();
+    });
+
+    it("ends the interview only after the final main question", async () => {
+        const mockFetch = vi.fn().mockResolvedValue(new Response(
+            JSON.stringify({
+                candidates: [{
+                    content: {
+                        parts: [{
+                            text: "DECISION: END_INTERVIEW\nThank you for your time."
+                        }]
+                    }
+                }]
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+        ));
+        vi.stubEnv("GEMINI_API_KEY", "mock-gemini-key");
+        vi.stubGlobal("fetch", mockFetch);
+
+        const response = await requestJson("/api/interview-chat", "POST", {
+            action: "answer",
+            category: "Technical",
+            jobRole: "Backend Developer",
+            experienceLevel: "Intermediate",
+            history: interviewHistory(9),
+            answer: "I would monitor service health and error rates.",
+            questionNumber: 10,
+            followUpCount: 0
+        });
+
+        expect(response.status).toBe(200);
+        expect(response.body.finished).toBe(true);
+        expect(response.body.transition).toBe("complete");
+        expect(response.body.questionNumber).toBe(10);
+    });
+});
+
 describe("transcription readiness", () => {
     it("returns a retryable response while the Whisper worker is unavailable", async () => {
         const response = await requestJson("/api/transcribe", "POST");

@@ -48,6 +48,9 @@ const totalPracticeQuestions = 5;
 let practiceEvaluations = [];
 let practiceScores = [];
 let previousPracticeQuestions = [];
+let practiceAnswers = [];
+let practiceSessionId = null;
+let practiceSessionStartedAt = null;
 
 let practiceModeActive = false;
 let evaluationInProgress = false;
@@ -61,9 +64,27 @@ let currentQuestion = 1;
 let interviewHistory = [];
 let interviewFinished = false;
 let currentFollowUpCount = 0;
+let interviewSessionId = null;
+let interviewSessionStartedAt = null;
+let activeSessionMode = null;
+let activeDraftAnswer = "";
+let onboardingComplete = false;
 
 const totalQuestions = 10;
 const MAX_FOLLOW_UPS = 2;
+const LOCAL_DATA_VERSION = 1;
+const SESSION_HISTORY_KEY = "intervai.sessions.v1";
+const PREFERENCES_KEY = "intervai.preferences.v1";
+const CHAT_HISTORY_KEY = "intervai.chat.v1";
+const ACTIVE_SESSION_KEY = "intervai.active-session.v1";
+const MAX_SAVED_SESSIONS = 50;
+
+let storedSessions = [];
+let storedChat = [];
+let storageDataCorrupt = false;
+let storageStatusMessage = "";
+let preferencesDataCorrupt = false;
+let chatDataCorrupt = false;
 
 
 // ==========================================
@@ -81,6 +102,7 @@ let microphoneChunks = [];
 let activeMicInput = null;
 let activeMicButton = null;
 let activeMicStatus = null;
+let activeMicCancelButton = null;
 
 let recordingTimer = null;
 let recordingStartedAt = null;
@@ -95,17 +117,1248 @@ let activeSessionController = new AbortController();
 let interviewSubmissionInProgress = false;
 
 function beginNewSession() {
+    if (activeSessionMode) {
+        const sessionName = activeSessionMode === "practice"
+            ? "Practice"
+            : "Interview";
+        if (!window.confirm(
+            `Discard this unfinished ${sessionName} session and its locally saved answers?`
+        )) {
+            return null;
+        }
+    }
+
     activeSessionController.abort();
     activeSessionController = new AbortController();
     activeSessionId += 1;
     evaluationInProgress = false;
     interviewSubmissionInProgress = false;
     cancelMicrophone();
+    activeSessionMode = null;
+    activeDraftAnswer = "";
+    removeActiveSession();
     return activeSessionId;
 }
 
 function isCurrentSession(sessionId) {
     return sessionId === activeSessionId;
+}
+
+function getLocalStorage() {
+    try {
+        return window.localStorage;
+    } catch (error) {
+        storageStatusMessage =
+            "Browser storage is unavailable. Activity will not persist after this page closes.";
+        return null;
+    }
+}
+
+function createRecordId() {
+    if (window.crypto && typeof window.crypto.randomUUID === "function") {
+        return window.crypto.randomUUID();
+    }
+
+    return `session-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+function isValidSavedAnswer(answer) {
+    return Boolean(
+        answer &&
+        typeof answer.question === "string" &&
+        answer.question.trim() &&
+        answer.question.length <= 4000 &&
+        typeof answer.answer === "string" &&
+        answer.answer.trim() &&
+        answer.answer.length <= 12000 &&
+        typeof answer.evaluation === "string" &&
+        answer.evaluation.length <= 12000 &&
+        (answer.score === null ||
+            (Number.isFinite(answer.score) &&
+                answer.score >= 0 &&
+                answer.score <= 10))
+    );
+}
+
+function isValidSavedSession(session) {
+    const minimumAnswers = session && session.type === "practice" ? 5 : 10;
+
+    return Boolean(
+        session &&
+        typeof session.id === "string" &&
+        session.id.length > 0 &&
+        ["practice", "interview"].includes(session.type) &&
+        ["HR", "Technical", "Java"].includes(session.category) &&
+        availableJobRoles.includes(session.jobRole) &&
+        availableExperienceLevels.includes(session.experienceLevel) &&
+        typeof session.completedAt === "string" &&
+        Number.isFinite(Date.parse(session.completedAt)) &&
+        Number.isFinite(session.durationSeconds) &&
+        session.durationSeconds >= 0 &&
+        Array.isArray(session.answers) &&
+        session.answers.length >= minimumAnswers &&
+        session.answers.length <= 30 &&
+        session.answers.every(isValidSavedAnswer) &&
+        (session.type !== "practice" ||
+            session.answers.every(answer => answer.evaluation.trim())) &&
+        typeof session.evaluation === "string" &&
+        session.evaluation.trim() &&
+        session.evaluation.length <= 60000 &&
+        (session.score === null ||
+            (Number.isFinite(session.score) &&
+                session.score >= 0 &&
+                session.score <= 10))
+    );
+}
+
+function readStoredSessions() {
+    const storage = getLocalStorage();
+    if (!storage) return [];
+
+    try {
+        const raw = storage.getItem(SESSION_HISTORY_KEY);
+        if (!raw) return [];
+
+        const parsed = JSON.parse(raw);
+        if (
+            !parsed ||
+            parsed.version !== LOCAL_DATA_VERSION ||
+            !Array.isArray(parsed.sessions) ||
+            parsed.sessions.length > MAX_SAVED_SESSIONS ||
+            !parsed.sessions.every(isValidSavedSession)
+        ) {
+            storageDataCorrupt = true;
+            storageStatusMessage =
+                "Saved activity could not be validated. Clear local data to start a fresh history.";
+            return [];
+        }
+
+        const uniqueSessions = new Map();
+        parsed.sessions.forEach(session => {
+            if (!uniqueSessions.has(session.id)) {
+                uniqueSessions.set(session.id, session);
+            }
+        });
+        return [...uniqueSessions.values()];
+    } catch (error) {
+        storageDataCorrupt = true;
+        storageStatusMessage =
+            "Saved activity could not be read. Clear local data to start a fresh history.";
+        return [];
+    }
+}
+
+function readStoredChat() {
+    const storage = getLocalStorage();
+    if (!storage) return [];
+
+    try {
+        const raw = storage.getItem(CHAT_HISTORY_KEY);
+        if (!raw) return [];
+
+        const parsed = JSON.parse(raw);
+        if (
+            !parsed ||
+            parsed.version !== LOCAL_DATA_VERSION ||
+            !Array.isArray(parsed.messages) ||
+            parsed.messages.length > 100 ||
+            parsed.messages.some(message =>
+                !message ||
+                !["user", "assistant"].includes(message.role) ||
+                typeof message.content !== "string" ||
+                !message.content.trim() ||
+                message.content.length > 4000 ||
+                typeof message.createdAt !== "string" ||
+                !Number.isFinite(Date.parse(message.createdAt))
+            )
+        ) {
+            chatDataCorrupt = true;
+            storageStatusMessage =
+                "Saved career coach messages were invalid and were not loaded.";
+            return [];
+        }
+
+        return parsed.messages;
+    } catch (error) {
+        chatDataCorrupt = true;
+        storageStatusMessage =
+            "Saved career coach messages could not be read.";
+        return [];
+    }
+}
+
+function persistStoredChat() {
+    if (chatDataCorrupt) return false;
+
+    const storage = getLocalStorage();
+    if (!storage) return false;
+
+    try {
+        storage.setItem(CHAT_HISTORY_KEY, JSON.stringify({
+            version: LOCAL_DATA_VERSION,
+            messages: storedChat.slice(-100)
+        }));
+        return true;
+    } catch (error) {
+        storageStatusMessage =
+            "Career coach history could not be saved in this browser.";
+        renderLocalActivity();
+        return false;
+    }
+}
+
+function persistStoredSessions(sessions) {
+    if (storageDataCorrupt) return false;
+
+    const storage = getLocalStorage();
+    if (!storage) return false;
+
+    try {
+        storage.setItem(SESSION_HISTORY_KEY, JSON.stringify({
+            version: LOCAL_DATA_VERSION,
+            sessions
+        }));
+        storageStatusMessage = "";
+        return true;
+    } catch (error) {
+        storageStatusMessage =
+            "Browser storage is full or unavailable. This activity is only available until the page closes.";
+        return false;
+    }
+}
+
+function loadPreferences() {
+    const storage = getLocalStorage();
+    if (!storage) return;
+
+    try {
+        const raw = storage.getItem(PREFERENCES_KEY);
+        if (!raw) return;
+
+        const parsed = JSON.parse(raw);
+        if (
+            !parsed ||
+            parsed.version !== LOCAL_DATA_VERSION ||
+            !["", "HR", "Technical", "Java"].includes(parsed.category) ||
+            !availableJobRoles.includes(parsed.jobRole) ||
+            !availableExperienceLevels.includes(parsed.experienceLevel) ||
+            typeof parsed.onboardingComplete !== "boolean"
+        ) {
+            preferencesDataCorrupt = true;
+            storageStatusMessage =
+                "Saved preferences were invalid and were ignored.";
+            return;
+        }
+
+        selectedCategory = parsed.category;
+        selectedJobRole = parsed.jobRole;
+        selectedExperienceLevel = parsed.experienceLevel;
+        onboardingComplete = parsed.onboardingComplete;
+    } catch (error) {
+        preferencesDataCorrupt = true;
+        storageStatusMessage =
+            "Saved preferences could not be read and were ignored.";
+    }
+}
+
+function persistPreferences() {
+    if (preferencesDataCorrupt) return;
+
+    const storage = getLocalStorage();
+    if (!storage) return;
+
+    try {
+        storage.setItem(PREFERENCES_KEY, JSON.stringify({
+            version: LOCAL_DATA_VERSION,
+            category: selectedCategory,
+            jobRole: selectedJobRole,
+            experienceLevel: selectedExperienceLevel,
+            onboardingComplete
+        }));
+    } catch (error) {
+        storageStatusMessage =
+            "Preferences could not be saved in this browser.";
+        renderLocalActivity();
+    }
+}
+
+function removeActiveSession() {
+    const storage = getLocalStorage();
+    if (!storage) return;
+
+    try {
+        storage.removeItem(ACTIVE_SESSION_KEY);
+    } catch (error) {
+        storageStatusMessage =
+            "The saved draft could not be removed from this browser.";
+    }
+}
+
+function isValidActiveSession(active) {
+    if (
+        !active ||
+        active.version !== LOCAL_DATA_VERSION ||
+        !["practice", "interview"].includes(active.mode) ||
+        typeof active.id !== "string" ||
+        !active.id ||
+        !["HR", "Technical", "Java"].includes(active.category) ||
+        !availableJobRoles.includes(active.jobRole) ||
+        !availableExperienceLevels.includes(active.experienceLevel) ||
+        !Number.isFinite(active.startedAt) ||
+        active.startedAt > Date.now() ||
+        Date.now() - active.startedAt > 24 * 60 * 60 * 1000 ||
+        typeof active.draftAnswer !== "string" ||
+        active.draftAnswer.length >
+            (active.mode === "practice" ? 12000 : 4000)
+    ) {
+        return false;
+    }
+
+    if (active.mode === "practice") {
+        return Boolean(
+            Number.isInteger(active.questionNumber) &&
+            active.questionNumber >= 1 &&
+            active.questionNumber <= totalPracticeQuestions &&
+            typeof active.question === "string" &&
+            active.question.trim() &&
+            active.question.length <= 1000 &&
+            ["ai", "question-bank"].includes(active.questionSource) &&
+            Array.isArray(active.previousQuestions) &&
+            active.previousQuestions.length <= totalPracticeQuestions &&
+            active.previousQuestions.every(item =>
+                typeof item === "string" && item.length <= 1000
+            ) &&
+            Array.isArray(active.answers) &&
+            active.answers.length <= totalPracticeQuestions &&
+            active.answers.every(isValidSavedAnswer) &&
+            Array.isArray(active.evaluations) &&
+            active.evaluations.length === active.answers.length &&
+            active.evaluations.every(item =>
+                typeof item === "string" && item.length <= 12000
+            ) &&
+            Array.isArray(active.scores) &&
+            active.scores.length <= totalPracticeQuestions &&
+            active.scores.every(score =>
+                Number.isFinite(score) && score >= 0 && score <= 10
+            )
+        );
+    }
+
+    return Boolean(
+        Number.isInteger(active.questionNumber) &&
+        active.questionNumber >= 1 &&
+        active.questionNumber <= totalQuestions &&
+        Number.isInteger(active.followUpCount) &&
+        active.followUpCount >= 0 &&
+        active.followUpCount <= MAX_FOLLOW_UPS &&
+        typeof active.finished === "boolean" &&
+        Array.isArray(active.history) &&
+        active.history.length >= 1 &&
+        active.history.length <= 64 &&
+        active.history.every(message =>
+            message &&
+            ["interviewer", "candidate"].includes(message.role) &&
+            typeof message.content === "string" &&
+            message.content.trim() &&
+            message.content.length <= 4000
+        ) &&
+        (!active.finished ||
+            active.history.filter(message => message.role === "candidate").length >= totalQuestions)
+    );
+}
+
+function persistActiveSession() {
+    if (!activeSessionMode) return;
+
+    const storage = getLocalStorage();
+    if (!storage) return;
+
+    const base = {
+        version: LOCAL_DATA_VERSION,
+        mode: activeSessionMode,
+        id: activeSessionMode === "practice"
+            ? practiceSessionId
+            : interviewSessionId,
+        startedAt: activeSessionMode === "practice"
+            ? practiceSessionStartedAt
+            : interviewSessionStartedAt,
+        category: selectedCategory,
+        jobRole: selectedJobRole,
+        experienceLevel: selectedExperienceLevel,
+        draftAnswer: activeDraftAnswer
+    };
+
+    const active = activeSessionMode === "practice"
+        ? {
+            ...base,
+            questionNumber: practiceQuestionNumber,
+            question: practiceQuestion,
+            questionSource: practiceQuestionSource,
+            previousQuestions: practicePreviousQuestionsSnapshot(),
+            answers: practiceAnswers,
+            evaluations: practiceEvaluations,
+            scores: practiceScores
+        }
+        : {
+            ...base,
+            questionNumber: currentQuestion,
+            followUpCount: currentFollowUpCount,
+            finished: interviewFinished,
+            history: interviewHistory
+        };
+
+    if (!isValidActiveSession(active)) return;
+
+    try {
+        storage.setItem(ACTIVE_SESSION_KEY, JSON.stringify(active));
+    } catch (error) {
+        storageStatusMessage =
+            "Your unfinished session could not be saved because browser storage is full or unavailable.";
+        renderLocalActivity();
+    }
+}
+
+function practicePreviousQuestionsSnapshot() {
+    return previousPracticeQuestions.slice(-totalPracticeQuestions);
+}
+
+function readActiveSession() {
+    const storage = getLocalStorage();
+    if (!storage) return null;
+
+    try {
+        const raw = storage.getItem(ACTIVE_SESSION_KEY);
+        if (!raw) return null;
+
+        const active = JSON.parse(raw);
+        if (isValidActiveSession(active)) return active;
+
+        storageStatusMessage =
+            "An unfinished session was expired or invalid and cannot be resumed.";
+        if (active && Number.isFinite(active.startedAt) &&
+            Date.now() - active.startedAt > 24 * 60 * 60 * 1000) {
+            storage.removeItem(ACTIVE_SESSION_KEY);
+        }
+        return null;
+    } catch (error) {
+        storageStatusMessage =
+            "An unfinished session could not be read and was not restored.";
+        return null;
+    }
+}
+
+function updateCategorySelection() {
+    categoryCards.forEach(card => {
+        const heading = card.querySelector("h3");
+        const selected = heading && (
+            (selectedCategory === "HR" && heading.textContent.includes("HR")) ||
+            (selectedCategory === "Technical" && heading.textContent.includes("Technical")) ||
+            (selectedCategory === "Java" && heading.textContent.includes("Java"))
+        );
+
+        card.setAttribute("aria-pressed", String(Boolean(selected)));
+        card.style.borderColor = selected ? "#8b5cf6" : "#273453";
+    });
+}
+
+function showOnboarding() {
+    if (onboardingComplete || document.getElementById("intervai-onboarding")) {
+        return;
+    }
+
+    const dialog = document.createElement("dialog");
+    dialog.id = "intervai-onboarding";
+    dialog.setAttribute("aria-labelledby", "intervai-onboarding-title");
+    dialog.style.cssText =
+        "max-width:min(540px,92vw);padding:26px;border:1px solid #dbe1ef;border-radius:16px;background:#fff;color:#111a3a;";
+    dialog.innerHTML = `
+        <h2 id="intervai-onboarding-title">Welcome to IntervAI</h2>
+        <p>Practice Mode gives feedback after each answer. Interview Mode is a ten-question mock interview with feedback only after it ends.</p>
+        <p>You can type or record answers. Audio is sent to this app's server for Whisper transcription; interview answers and career coach messages are sent to Gemini when you request AI responses or evaluation.</p>
+        <p>Completed activity and preferences stay in this browser only. Browser data can be cleared; it is not synchronized to other devices.</p>
+        <label for="onboarding-category">Interview track</label>
+        <select id="onboarding-category">
+            <option value="HR">HR</option>
+            <option value="Technical">Technical</option>
+            <option value="Java">Java</option>
+        </select>
+        <label for="onboarding-role">Target role</label>
+        <select id="onboarding-role"></select>
+        <label for="onboarding-experience">Experience level</label>
+        <select id="onboarding-experience"></select>
+        <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:18px;">
+            <button type="button" class="btn btn-outline" data-onboarding-skip>Skip</button>
+            <button type="button" class="btn btn-primary" data-onboarding-start>Start first practice</button>
+        </div>
+    `;
+
+    const roleSelect = dialog.querySelector("#onboarding-role");
+    const experienceSelect = dialog.querySelector("#onboarding-experience");
+    roleSelect.innerHTML = availableJobRoles.map(role =>
+        `<option value="${escapeHTML(role)}">${escapeHTML(role)}</option>`
+    ).join("");
+    experienceSelect.innerHTML = availableExperienceLevels.map(level =>
+        `<option value="${escapeHTML(level)}">${escapeHTML(level)}</option>`
+    ).join("");
+    dialog.querySelector("#onboarding-category").value =
+        selectedCategory || "Technical";
+    roleSelect.value = selectedJobRole;
+    experienceSelect.value = selectedExperienceLevel;
+
+    function completeOnboarding(startPractice) {
+        if (startPractice) {
+            selectedCategory =
+                dialog.querySelector("#onboarding-category").value;
+            selectedJobRole = roleSelect.value;
+            selectedExperienceLevel = experienceSelect.value;
+        }
+        onboardingComplete = true;
+        persistPreferences();
+
+        const targetRole = document.getElementById("job-role");
+        const targetExperience =
+            document.getElementById("experience-level");
+        if (startPractice) {
+            updateCategorySelection();
+            if (targetRole) targetRole.value = selectedJobRole;
+            if (targetExperience) {
+                targetExperience.value = selectedExperienceLevel;
+            }
+        }
+
+        dialog.close();
+        dialog.remove();
+
+        if (startPractice && startButtons.length) {
+            startButtons[0].click();
+        }
+    }
+
+    dialog.querySelector("[data-onboarding-skip]")
+        .addEventListener("click", () => completeOnboarding(false));
+    dialog.querySelector("[data-onboarding-start]")
+        .addEventListener("click", () => completeOnboarding(true));
+    document.body.appendChild(dialog);
+
+    if (typeof dialog.showModal === "function") {
+        dialog.showModal();
+    } else {
+        onboardingComplete = true;
+        persistPreferences();
+        dialog.remove();
+    }
+}
+
+function resumeStoredSession(active) {
+    activeSessionController.abort();
+    activeSessionController = new AbortController();
+    activeSessionId += 1;
+    cancelMicrophone();
+
+    selectedCategory = active.category;
+    selectedJobRole = active.jobRole;
+    selectedExperienceLevel = active.experienceLevel;
+    activeSessionMode = active.mode;
+    activeDraftAnswer = active.draftAnswer;
+    onboardingComplete = true;
+    persistPreferences();
+    updateCategorySelection();
+
+    const roleSelect = document.getElementById("job-role");
+    const experienceSelect = document.getElementById("experience-level");
+    if (roleSelect) roleSelect.value = selectedJobRole;
+    if (experienceSelect) experienceSelect.value = selectedExperienceLevel;
+
+    if (active.mode === "practice") {
+        practiceSessionId = active.id;
+        practiceSessionStartedAt = active.startedAt;
+        practiceQuestionNumber = active.questionNumber;
+        practiceQuestion = active.question;
+        practiceQuestionSource = active.questionSource;
+        previousPracticeQuestions = active.previousQuestions;
+        practiceAnswers = active.answers;
+        practiceEvaluations = active.evaluations;
+        practiceScores = active.scores;
+        practiceModeActive = true;
+        displayPracticeQuestion();
+    } else {
+        interviewSessionId = active.id;
+        interviewSessionStartedAt = active.startedAt;
+        currentQuestion = active.questionNumber;
+        currentFollowUpCount = active.followUpCount;
+        interviewFinished = active.finished;
+        interviewHistory = active.history;
+        const lastMessage = interviewHistory[interviewHistory.length - 1];
+        displayInterviewerMessage(lastMessage.content);
+
+        if (interviewFinished) {
+            evaluateCompletedInterview(activeSessionId);
+        }
+    }
+
+    questionBox.scrollIntoView({ behavior: "smooth", block: "center" });
+}
+
+function offerSessionRecovery() {
+    const active = readActiveSession();
+    if (!active) {
+        showOnboarding();
+        renderLocalActivity();
+        return;
+    }
+
+    const dialog = document.createElement("dialog");
+    dialog.id = "intervai-session-recovery";
+    dialog.setAttribute("aria-labelledby", "intervai-recovery-title");
+    dialog.style.cssText =
+        "max-width:min(480px,92vw);padding:24px;border:1px solid #dbe1ef;border-radius:16px;background:#fff;color:#111a3a;";
+    dialog.innerHTML = `
+        <h2 id="intervai-recovery-title">Resume your unfinished session?</h2>
+        <p>Your ${active.mode === "practice" ? "Practice" : "Interview"} session was saved in this browser. It will be resumed with its saved question and conversation context.</p>
+        <p>Saved text may contain personal information. It is not synced to other devices.</p>
+        <div style="display:flex;gap:10px;justify-content:flex-end;">
+            <button type="button" class="btn btn-outline" data-recovery-discard>Discard</button>
+            <button type="button" class="btn btn-primary" data-recovery-resume>Resume session</button>
+        </div>
+    `;
+    dialog.querySelector("[data-recovery-resume]")
+        .addEventListener("click", () => {
+            dialog.close();
+            dialog.remove();
+            resumeStoredSession(active);
+        });
+    dialog.querySelector("[data-recovery-discard]")
+        .addEventListener("click", () => {
+            if (!window.confirm("Discard this unfinished session and its saved answers?")) {
+                return;
+            }
+            removeActiveSession();
+            dialog.close();
+            dialog.remove();
+            if (!onboardingComplete) showOnboarding();
+        });
+    document.body.appendChild(dialog);
+
+    if (typeof dialog.showModal === "function") {
+        dialog.showModal();
+    } else {
+        dialog.remove();
+        storageStatusMessage =
+            "This browser does not support session recovery dialogs.";
+        renderLocalActivity();
+    }
+}
+
+function mountWorkspaceNavigation() {
+    const navigation = document.querySelector(".nav-links");
+    if (!navigation) return;
+
+    [
+        { label: "History", href: "#activity" },
+        { label: "Career Coach", href: "#intervai-chat-buddy" }
+    ].forEach(item => {
+        if (navigation.querySelector(`a[href="${item.href}"]`)) return;
+        const link = document.createElement("a");
+        link.href = item.href;
+        link.textContent = item.label;
+        navigation.appendChild(link);
+    });
+}
+
+window.addEventListener("beforeunload", event => {
+    if (!activeSessionMode) return;
+    event.preventDefault();
+    event.returnValue = "";
+});
+
+
+function parseEvaluationScore(evaluation) {
+    const scoreMatch = String(evaluation || "")
+        .replace(/\*/g, "")
+        .match(/(?:Overall\s+)?Score:\s*(\d+(?:\.\d+)?)\s*\/\s*10/i);
+
+    if (!scoreMatch) return null;
+
+    const score = Number(scoreMatch[1]);
+    return Number.isFinite(score) && score >= 0 && score <= 10
+        ? score
+        : null;
+}
+
+function saveCompletedSession(session) {
+    if (!isValidSavedSession(session)) {
+        console.error("Refusing to save an incomplete or invalid session.");
+        return false;
+    }
+
+    if (storedSessions.some(item => item.id === session.id)) {
+        return true;
+    }
+
+    const nextSessions = [session, ...storedSessions]
+        .slice(0, MAX_SAVED_SESSIONS);
+
+    storedSessions = nextSessions;
+    persistStoredSessions(storedSessions);
+    renderLocalActivity();
+    return true;
+}
+
+function formatSessionDate(value) {
+    try {
+        return new Intl.DateTimeFormat(undefined, {
+            dateStyle: "medium",
+            timeStyle: "short"
+        }).format(new Date(value));
+    } catch (error) {
+        return value;
+    }
+}
+
+function buildSessionReport(session) {
+    const lines = [
+        "IntervAI - Interview Practice Report",
+        `Date: ${formatSessionDate(session.completedAt)}`,
+        `Session: ${session.type === "practice" ? "Practice Mode" : "Interview Mode"}`,
+        `Role: ${session.jobRole}`,
+        `Experience: ${session.experienceLevel}`,
+        `Category: ${session.category}`,
+        `Duration: ${Math.floor(session.durationSeconds / 60)}m ${session.durationSeconds % 60}s`,
+        `Overall score: ${session.score === null ? "Not available" : `${session.score.toFixed(1)} / 10`}`,
+        "",
+        "Final evaluation",
+        session.evaluation,
+        "",
+        "Question and answer review"
+    ];
+
+    session.answers.forEach((item, index) => {
+        lines.push(
+            "",
+            `${index + 1}. Question`,
+            item.question,
+            "Answer",
+            item.answer,
+            item.score === null
+                ? "Answer score: Not available"
+                : `Answer score: ${item.score.toFixed(1)} / 10`,
+            "Feedback",
+            item.evaluation || "See the final evaluation above."
+        );
+    });
+
+    lines.push(
+        "",
+        "Practice guidance only: AI-generated feedback is not an objective measure of ability."
+    );
+
+    return lines.join("\n");
+}
+
+function collectInterviewAnswerPairs(history) {
+    let currentQuestionText = "";
+    const answers = [];
+
+    history.forEach(message => {
+        if (message.role === "interviewer") {
+            currentQuestionText = message.content;
+        } else if (message.role === "candidate") {
+            answers.push({
+                question: currentQuestionText || "Interview question",
+                answer: message.content,
+                evaluation: "",
+                score: null
+            });
+        }
+    });
+
+    return answers;
+}
+
+function downloadSessionReport(session) {
+    const report = buildSessionReport(session);
+    const blob = new Blob([report], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    const datePart = session.completedAt.slice(0, 10);
+
+    anchor.href = url;
+    anchor.download = `intervai-${session.type}-report-${datePart}.txt`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function openSessionReport(session) {
+    let dialog = document.getElementById("intervai-session-report-dialog");
+
+    if (!dialog) {
+        dialog = document.createElement("dialog");
+        dialog.id = "intervai-session-report-dialog";
+        dialog.setAttribute("aria-labelledby", "intervai-session-report-title");
+        dialog.style.cssText =
+            "max-width:min(760px,92vw);max-height:85vh;padding:24px;border:1px solid #dbe1ef;border-radius:16px;background:#fff;color:#111a3a;";
+        dialog.innerHTML = `
+            <header style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
+                <h2 id="intervai-session-report-title">Session report</h2>
+                <button type="button" class="btn btn-outline" data-report-close>Close</button>
+            </header>
+            <pre data-report-content style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:60vh;overflow:auto;font:inherit;"></pre>
+            <button type="button" class="btn btn-primary" data-report-download>Download report</button>
+        `;
+        dialog.addEventListener("click", event => {
+            if (event.target === dialog ||
+                event.target.closest("[data-report-close]")) {
+                dialog.close();
+            }
+        });
+        dialog.addEventListener("click", event => {
+            if (event.target.closest("[data-report-download]")) {
+                const sessionId = dialog.dataset.sessionId;
+                const reportSession = storedSessions.find(
+                    item => item.id === sessionId
+                );
+                if (reportSession) downloadSessionReport(reportSession);
+            }
+        });
+        document.body.appendChild(dialog);
+    }
+
+    dialog.dataset.sessionId = session.id;
+    dialog.querySelector("#intervai-session-report-title").textContent =
+        `${session.type === "practice" ? "Practice" : "Interview"} report`;
+    dialog.querySelector("[data-report-content]").textContent =
+        buildSessionReport(session);
+
+    if (typeof dialog.showModal === "function") {
+        dialog.showModal();
+    } else {
+        window.alert(buildSessionReport(session));
+    }
+}
+
+function renderLocalInsights() {
+    const activityCard = document.querySelector(".activity-card");
+    if (!activityCard) return;
+
+    let insights = document.getElementById("intervai-local-insights");
+    if (!insights) {
+        insights = document.createElement("div");
+        insights.id = "intervai-local-insights";
+        insights.className = "activity-list";
+        activityCard.appendChild(insights);
+    }
+
+    const selectedRange = insights.querySelector("#local-analytics-range")?.value || "30";
+    const rangeDays = selectedRange === "7" ? 7 : 30;
+    const rangeStart = Date.now() - rangeDays * 24 * 60 * 60 * 1000;
+    const periodSessions = storedSessions.filter(
+        session => Date.parse(session.completedAt) >= rangeStart
+    );
+    const scoredSessions = periodSessions
+        .filter(session => session.score !== null);
+    const averageScore = scoredSessions.length
+        ? scoredSessions.reduce((sum, item) => sum + item.score, 0) /
+            scoredSessions.length
+        : null;
+    const completedAnswers = storedSessions.reduce(
+        (sum, item) => sum + item.answers.length,
+        0
+    );
+    const experiencePoints = storedSessions.reduce(
+        (sum, item) => sum + item.answers.length * 10 +
+            (item.type === "interview" ? 25 : 0),
+        0
+    );
+    const completedDays = new Set(storedSessions.map(session =>
+        new Date(session.completedAt).toDateString()
+    ));
+    const today = new Date();
+    const todayKey = today.toDateString();
+    const todaySessions = storedSessions.filter(
+        session => new Date(session.completedAt).toDateString() === todayKey
+    ).length;
+    let streakDay = new Date(today);
+    if (!completedDays.has(streakDay.toDateString())) {
+        streakDay.setDate(streakDay.getDate() - 1);
+    }
+    let streak = 0;
+    while (completedDays.has(streakDay.toDateString())) {
+        streak += 1;
+        streakDay.setDate(streakDay.getDate() - 1);
+    }
+    const earnedAchievements = [];
+
+    if (storedSessions.length >= 1) {
+        earnedAchievements.push("First completed session");
+    }
+    if (storedSessions.some(item => item.type === "practice")) {
+        earnedAchievements.push("Five-question practice completed");
+    }
+    if (storedSessions.length >= 3) {
+        earnedAchievements.push("Three sessions completed");
+    }
+    if (scoredSessions.length >= 3 && averageScore >= 8) {
+        earnedAchievements.push("Average score above 8 across three sessions");
+    }
+    const trackAverages = new Map();
+    scoredSessions.forEach(session => {
+        const values = trackAverages.get(session.category) || [];
+        values.push(session.score);
+        trackAverages.set(session.category, values);
+    });
+    const trackBreakdown = [...trackAverages.entries()].map(
+        ([category, scores]) =>
+            `${category}: ${(scores.reduce((sum, score) => sum + score, 0) / scores.length).toFixed(1)} / 10`
+    );
+    const scoreHistory = scoredSessions.slice(0, 7).map(session =>
+        `${formatSessionDate(session.completedAt)} — ${session.score.toFixed(1)} / 10`
+    );
+
+    insights.innerHTML = `
+        <div class="activity-header">
+            <div>
+                <span class="section-label">YOUR PROGRESS</span>
+                <h2>Analytics from saved activity</h2>
+            </div>
+        </div>
+        <label for="local-analytics-range">Performance window</label>
+        <select id="local-analytics-range">
+            <option value="7" ${rangeDays === 7 ? "selected" : ""}>Last 7 days</option>
+            <option value="30" ${rangeDays === 30 ? "selected" : ""}>Last 30 days</option>
+        </select>
+        <p>${storedSessions.length} completed sessions · ${completedAnswers} reviewed answers · ${experiencePoints} XP</p>
+        <p>Daily goal: ${todaySessions ? "1 / 1 session completed today" : "0 / 1 sessions today"} · Current streak: ${streak} ${streak === 1 ? "day" : "days"}</p>
+        <p>${averageScore === null
+            ? `No scored sessions in the last ${rangeDays} days. Complete an evaluated session to see a trend.`
+            : `Average recorded score: ${averageScore.toFixed(1)} / 10 across ${scoredSessions.length} scored sessions in the last ${rangeDays} days.`}</p>
+        <h3>Recent score history</h3>
+        <ul>${scoreHistory.length
+            ? scoreHistory.map(item => `<li>${escapeHTML(item)}</li>`).join("")
+            : "<li>No score history in this period.</li>"}</ul>
+        <h3>Category score breakdown</h3>
+        <p>${trackBreakdown.length
+            ? trackBreakdown.map(escapeHTML).join(" · ")
+            : "More completed evaluations are needed for a category breakdown."}</p>
+        <p>${earnedAchievements.length
+            ? `Achievements earned: ${earnedAchievements.map(escapeHTML).join(" · ")}`
+            : "Complete a session to earn your first progress milestone."}</p>
+    `;
+
+    if (!insights.dataset.analyticsBound) {
+        insights.addEventListener("change", event => {
+            if (event.target.id === "local-analytics-range") {
+                renderLocalInsights();
+            }
+        });
+        insights.dataset.analyticsBound = "true";
+    }
+}
+
+function renderLocalActivity() {
+    const activityList = document.getElementById("recent-activity-list");
+    const activityMeta = document.querySelector(".activity-meta");
+
+    if (!activityList) return;
+
+    if (activityMeta) {
+        activityMeta.textContent =
+            "Saved only in this browser; clearing browser data may remove it.";
+    }
+
+    let status = document.getElementById("intervai-storage-status");
+    if (!status) {
+        status = document.createElement("p");
+        status.id = "intervai-storage-status";
+        status.setAttribute("role", "status");
+        status.setAttribute("aria-live", "polite");
+        activityList.parentElement.insertBefore(status, activityList);
+    }
+    status.textContent = storageStatusMessage;
+
+    let clearButton = document.getElementById("intervai-clear-local-data");
+    const activityHeader = document.querySelector(".activity-header");
+    if (activityHeader && !clearButton) {
+        clearButton = document.createElement("button");
+        clearButton.id = "intervai-clear-local-data";
+        clearButton.type = "button";
+        clearButton.className = "btn btn-outline";
+        clearButton.textContent = "Clear local data";
+        clearButton.setAttribute(
+            "aria-label",
+            "Clear saved history, preferences, drafts, and chat from this browser"
+        );
+        clearButton.addEventListener("click", clearLocalData);
+        activityHeader.appendChild(clearButton);
+    }
+
+    if (!storedSessions.length) {
+        activityList.innerHTML = `
+            <div class="activity-empty">
+                <div>
+                    <strong>No completed sessions yet</strong>
+                    <p>Complete a Practice or Interview session to see real activity here.</p>
+                </div>
+            </div>
+        `;
+    } else {
+        activityList.innerHTML = storedSessions.slice(0, 10).map(session => `
+            <article class="activity-row" style="display:flex;justify-content:space-between;align-items:center;gap:16px;padding:14px 0;border-bottom:1px solid #e8ebf3;">
+                <div>
+                    <strong>${session.type === "practice" ? "Practice Mode" : "Interview Mode"} · ${escapeHTML(session.category)}</strong>
+                    <p>${escapeHTML(session.jobRole)} · ${escapeHTML(session.experienceLevel)} · ${formatSessionDate(session.completedAt)}</p>
+                    <p>${session.score === null
+                        ? "Score unavailable"
+                        : `Score: ${session.score.toFixed(1)} / 10`} · ${session.answers.length} answers</p>
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                    <button class="btn btn-outline" type="button" data-session-action="view" data-session-id="${escapeHTML(session.id)}" aria-label="View ${session.type} report from ${escapeHTML(formatSessionDate(session.completedAt))}">View report</button>
+                    <button class="btn btn-outline" type="button" data-session-action="download" data-session-id="${escapeHTML(session.id)}">Download</button>
+                </div>
+            </article>
+        `).join("");
+    }
+
+    if (!activityList.dataset.bound) {
+        activityList.addEventListener("click", event => {
+            const button = event.target.closest("[data-session-action]");
+            if (!button) return;
+
+            const session = storedSessions.find(
+                item => item.id === button.dataset.sessionId
+            );
+            if (!session) return;
+
+            if (button.dataset.sessionAction === "view") {
+                openSessionReport(session);
+            } else if (button.dataset.sessionAction === "download") {
+                downloadSessionReport(session);
+            }
+        });
+        activityList.dataset.bound = "true";
+    }
+
+    renderLocalInsights();
+}
+
+function clearLocalData() {
+    if (!window.confirm(
+        "Clear saved activity, preferences, drafts, and chat from this browser? This cannot be undone. An active session will not be ended."
+    )) {
+        return;
+    }
+
+    const storage = getLocalStorage();
+    if (storage) {
+        try {
+            [
+                SESSION_HISTORY_KEY,
+                PREFERENCES_KEY,
+                CHAT_HISTORY_KEY,
+                ACTIVE_SESSION_KEY
+            ].forEach(key => storage.removeItem(key));
+            storageStatusMessage = "";
+        } catch (error) {
+            storageStatusMessage =
+                "Some local data could not be cleared by this browser.";
+        }
+    }
+
+    storedSessions = [];
+    storedChat = [];
+    storageDataCorrupt = false;
+    chatDataCorrupt = false;
+    preferencesDataCorrupt = false;
+    renderLocalActivity();
+    renderChatMessages();
+}
+
+function renderChatMessages() {
+    const messageList = document.getElementById("intervai-chat-messages");
+    if (!messageList) return;
+
+    if (!storedChat.length) {
+        messageList.innerHTML = `
+            <p class="activity-empty">
+                Ask for interview preparation or career guidance. Replies come from the configured AI backend.
+            </p>
+        `;
+        return;
+    }
+
+    messageList.innerHTML = storedChat.slice(-40).map(message => `
+        <article style="margin:10px 0;padding:12px 14px;border-radius:12px;max-width:90%;${message.role === "user" ? "margin-left:auto;background:#eef0ff;" : "background:#f6f7fc;"}">
+            <strong>${message.role === "user" ? "You" : "AI Career Coach"}</strong>
+            <p style="white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0 0;">${escapeHTML(message.content)}</p>
+        </article>
+    `).join("");
+    messageList.scrollTop = messageList.scrollHeight;
+}
+
+function mountChatBuddy() {
+    if (document.getElementById("intervai-chat-buddy")) return;
+
+    const section = document.createElement("section");
+    section.className = "features";
+    section.id = "intervai-chat-buddy";
+    section.setAttribute("aria-labelledby", "intervai-chat-title");
+    section.innerHTML = `
+        <div class="container">
+            <div class="section-heading">
+                <span class="section-label">AI CAREER COACH</span>
+                <h2 id="intervai-chat-title">Ask your Chat Buddy</h2>
+                <p>Get practical interview and career guidance from the configured AI service. Responses are not simulated.</p>
+            </div>
+            <div class="feature-card" style="max-width:760px;margin:0 auto;">
+                <div id="intervai-chat-messages" role="log" aria-live="polite" aria-label="Career coach conversation" style="min-height:120px;max-height:320px;overflow:auto;"></div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0;">
+                    <button class="btn btn-outline" type="button" data-chat-starter="How can I structure a strong behavioral interview answer?">Practice a behavioral answer</button>
+                    <button class="btn btn-outline" type="button" data-chat-starter="Help me prepare for an interview for my selected role.">Prepare for my role</button>
+                </div>
+                <label for="intervai-chat-input">Message your career coach</label>
+                <textarea id="intervai-chat-input" maxlength="4000" rows="3" aria-describedby="intervai-chat-status" placeholder="Ask a career or interview question..."></textarea>
+                <div style="display:flex;gap:10px;align-items:center;margin-top:12px;">
+                    <button id="intervai-chat-send" type="button" class="btn btn-primary">Send message</button>
+                    <button id="intervai-chat-clear" type="button" class="btn btn-outline">Clear conversation</button>
+                </div>
+                <p id="intervai-chat-status" role="status" aria-live="polite"></p>
+                <p>Chat text is saved only in this browser and sent to Gemini when you request a response.</p>
+            </div>
+        </div>
+    `;
+
+    const featureSection = document.getElementById("features");
+    if (featureSection && featureSection.parentElement) {
+        featureSection.insertAdjacentElement("afterend", section);
+    } else {
+        document.querySelector("main")?.appendChild(section);
+    }
+
+    const input = document.getElementById("intervai-chat-input");
+    const sendButton = document.getElementById("intervai-chat-send");
+    const status = document.getElementById("intervai-chat-status");
+    let sending = false;
+    let chatOperationId = 0;
+    let chatAbortController = null;
+
+    async function sendChatMessage(messageOverride) {
+        if (sending) return;
+
+        const message = (messageOverride || input.value).trim();
+        if (!message) {
+            status.textContent = "Enter a message before sending.";
+            input.focus();
+            return;
+        }
+        if (message.length > 4000) {
+            status.textContent = "Keep your message under 4,000 characters.";
+            return;
+        }
+
+        sending = true;
+        const operationId = ++chatOperationId;
+        chatAbortController = new AbortController();
+        sendButton.disabled = true;
+        status.textContent = "The career coach is responding...";
+
+        try {
+            const response = await fetch("/api/chat-buddy", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                signal: chatAbortController.signal,
+                body: JSON.stringify({
+                    message,
+                    history: storedChat.slice(-20).map(item => ({
+                        role: item.role,
+                        content: item.content
+                    })),
+                    jobRole: selectedJobRole,
+                    experienceLevel: selectedExperienceLevel
+                })
+            });
+            if (operationId !== chatOperationId) return;
+            let data;
+            try {
+                data = await response.json();
+            } catch (error) {
+                throw new Error("The career coach returned an unreadable response.");
+            }
+            if (operationId !== chatOperationId) return;
+
+            if (!response.ok) {
+                throw new Error(
+                    data.error || "The career coach is unavailable right now."
+                );
+            }
+            if (
+                typeof data.reply !== "string" ||
+                !data.reply.trim() ||
+                data.reply.length > 4000
+            ) {
+                throw new Error("The career coach returned an invalid response.");
+            }
+
+            const createdAt = new Date().toISOString();
+            storedChat = [
+                ...storedChat,
+                { role: "user", content: message, createdAt },
+                { role: "assistant", content: data.reply.trim(), createdAt }
+            ].slice(-100);
+            persistStoredChat();
+            input.value = "";
+            renderChatMessages();
+            status.textContent = storageStatusMessage ||
+                "Career coach response received.";
+        } catch (error) {
+            if (operationId === chatOperationId &&
+                error.name !== "AbortError") {
+                status.textContent = error.message ||
+                    "Network unavailable. Your message is still in the text box; try again.";
+            }
+        } finally {
+            if (operationId === chatOperationId) {
+                sending = false;
+                chatAbortController = null;
+                sendButton.disabled = false;
+            }
+        }
+    }
+
+    sendButton.addEventListener("click", () => sendChatMessage());
+    input.addEventListener("keydown", event => {
+        if (event.key === "Enter" && !event.shiftKey) {
+            event.preventDefault();
+            sendChatMessage();
+        }
+    });
+
+    section.querySelectorAll("[data-chat-starter]").forEach(button => {
+        button.addEventListener("click", () => {
+            input.value = button.dataset.chatStarter;
+            sendChatMessage();
+        });
+    });
+
+    document.getElementById("intervai-chat-clear")
+        .addEventListener("click", () => {
+            if (!storedChat.length && !sending) return;
+            if (!window.confirm("Clear the saved career coach conversation?")) {
+                return;
+            }
+            chatOperationId += 1;
+            if (chatAbortController) chatAbortController.abort();
+            chatAbortController = null;
+            sending = false;
+            sendButton.disabled = false;
+            storedChat = [];
+            chatDataCorrupt = false;
+            persistStoredChat();
+            renderChatMessages();
+            status.textContent = "Career coach conversation cleared.";
+        });
+
+    renderChatMessages();
 }
 
 
@@ -122,6 +1375,9 @@ function escapeHTML(text) {
     return div.innerHTML;
 }
 
+storedSessions = readStoredSessions();
+storedChat = readStoredChat();
+loadPreferences();
 
 // ==========================================
 // LOAD INTERVIEW OPTIONS FROM BACKEND
@@ -158,14 +1414,21 @@ async function loadInterviewOptions() {
             selectedExperienceLevel = availableExperienceLevels[0];
         }
 
-        createInterviewSettings();
+        finishWorkspaceSetup();
 
     } catch (error) {
 
         console.error("Interview options error:", error);
 
-        createInterviewSettings();
+        finishWorkspaceSetup();
     }
+}
+
+function finishWorkspaceSetup() {
+    createInterviewSettings();
+    updateCategorySelection();
+    renderLocalActivity();
+    offerSessionRecovery();
 }
 
 
@@ -292,6 +1555,7 @@ function createInterviewSettings() {
     roleSelect.addEventListener("change", () => {
 
         selectedJobRole = roleSelect.value;
+        persistPreferences();
 
         console.log("Selected job role:", selectedJobRole);
 
@@ -300,6 +1564,7 @@ function createInterviewSettings() {
     experienceSelect.addEventListener("change", () => {
 
         selectedExperienceLevel = experienceSelect.value;
+        persistPreferences();
 
         console.log("Selected experience:", selectedExperienceLevel);
 
@@ -406,7 +1671,7 @@ function speakQuestion(question) {
 // START MICROPHONE - WHISPER
 // ==========================================
 
-async function startMicrophone(inputId, buttonId, statusId) {
+async function startMicrophone(inputId, buttonId, statusId, cancelButtonId) {
 
     if (microphoneActive) {
 
@@ -421,6 +1686,7 @@ async function startMicrophone(inputId, buttonId, statusId) {
     const micButton = document.getElementById(buttonId);
 
     const status = document.getElementById(statusId);
+    const cancelButton = document.getElementById(cancelButtonId);
 
     if (!answerInput || !micButton || !status) return;
 
@@ -457,8 +1723,10 @@ async function startMicrophone(inputId, buttonId, statusId) {
     activeMicButton = micButton;
 
     activeMicStatus = status;
+    activeMicCancelButton = cancelButton;
 
     micButton.disabled = true;
+    if (cancelButton) cancelButton.disabled = false;
 
     micButton.textContent = "Starting microphone...";
 
@@ -583,6 +1851,10 @@ async function startMicrophone(inputId, buttonId, statusId) {
                 activeMicInput = null;
                 activeMicButton = null;
                 activeMicStatus = null;
+                if (activeMicCancelButton) {
+                    activeMicCancelButton.disabled = true;
+                }
+                activeMicCancelButton = null;
                 resolveOperation();
                 resolveMicrophoneCompletion = null;
                 microphoneCompletion = Promise.resolve();
@@ -655,6 +1927,9 @@ async function startMicrophone(inputId, buttonId, statusId) {
                     targetInput.value = existingText
                         ? `${existingText} ${transcript}`
                         : transcript;
+                    targetInput.dispatchEvent(
+                        new Event("input", { bubbles: true })
+                    );
 
                     if (targetStatus) {
                         targetStatus.textContent =
@@ -688,6 +1963,9 @@ async function startMicrophone(inputId, buttonId, statusId) {
                         targetButton.textContent = "🎤 Start Speaking";
                         targetButton.style.background = "#2563eb";
                     }
+                    if (activeMicCancelButton) {
+                        activeMicCancelButton.disabled = true;
+                    }
 
                     mediaRecorder = null;
                     microphoneStream = null;
@@ -695,6 +1973,7 @@ async function startMicrophone(inputId, buttonId, statusId) {
                     activeMicInput = null;
                     activeMicButton = null;
                     activeMicStatus = null;
+                    activeMicCancelButton = null;
 
                     if (activeTranscriptionController) {
                         activeTranscriptionController = null;
@@ -714,6 +1993,7 @@ async function startMicrophone(inputId, buttonId, statusId) {
         microphoneStarting = false;
 
         micButton.disabled = false;
+        if (cancelButton) cancelButton.disabled = false;
         micButton.textContent = "⏹ Stop & Transcribe";
         micButton.style.background = "#dc2626";
 
@@ -745,6 +2025,7 @@ async function startMicrophone(inputId, buttonId, statusId) {
         micButton.disabled = false;
         micButton.textContent = "🎤 Start Speaking";
         micButton.style.background = "#2563eb";
+        if (cancelButton) cancelButton.disabled = true;
 
         status.textContent = error.name === "NotAllowedError"
             ? "Microphone permission denied. Allow microphone access in Chrome."
@@ -753,6 +2034,7 @@ async function startMicrophone(inputId, buttonId, statusId) {
         activeMicInput = null;
         activeMicButton = null;
         activeMicStatus = null;
+        activeMicCancelButton = null;
         if (resolveMicrophoneCompletion) {
             resolveMicrophoneCompletion();
             resolveMicrophoneCompletion = null;
@@ -794,6 +2076,14 @@ function stopMicrophone() {
 
 function cancelMicrophone() {
 
+    const wasActive =
+        microphoneActive ||
+        microphoneStarting ||
+        Boolean(activeTranscriptionController);
+    const cancelStatus = activeMicStatus;
+    const cancelButton = activeMicCancelButton;
+    const micButton = activeMicButton;
+
     microphoneOperationId += 1;
 
     if (activeTranscriptionController) {
@@ -823,8 +2113,20 @@ function cancelMicrophone() {
     activeMicInput = null;
     activeMicButton = null;
     activeMicStatus = null;
+    activeMicCancelButton = null;
     microphoneCompletion = Promise.resolve();
     microphoneStartPromise = Promise.resolve();
+
+    if (micButton) {
+        micButton.disabled = false;
+        micButton.textContent = "🎤 Start Speaking";
+        micButton.style.background = "#2563eb";
+    }
+    if (cancelButton) cancelButton.disabled = true;
+    if (wasActive && cancelStatus) {
+        cancelStatus.textContent =
+            "Recording or transcription cancelled. Your typed answer is unchanged.";
+    }
 
 }
 
@@ -864,10 +2166,12 @@ categoryCards.forEach((card) => {
 
     card.addEventListener("click", () => {
 
-        beginNewSession();
+        const sessionId = beginNewSession();
+        if (sessionId === null) return;
 
         categoryCards.forEach((item) => {
             item.style.borderColor = "#273453";
+            item.setAttribute("aria-pressed", "false");
         });
 
         card.style.borderColor = "#8b5cf6";
@@ -883,6 +2187,9 @@ categoryCards.forEach((card) => {
             selectedCategory = "Java";
         }
 
+        card.setAttribute("aria-pressed", "true");
+        persistPreferences();
+
         stopSpeaking();
 
         questionBox.style.display = "none";
@@ -890,6 +2197,13 @@ categoryCards.forEach((card) => {
 
         console.log("Selected:", selectedCategory);
 
+    });
+
+    card.addEventListener("keydown", event => {
+        if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            card.click();
+        }
     });
 
 });
@@ -920,6 +2234,17 @@ startButtons.forEach((button) => {
         }
 
         const sessionId = beginNewSession();
+        if (sessionId === null) return;
+
+        const roleSelect = document.getElementById("job-role");
+        const experienceSelect =
+            document.getElementById("experience-level");
+        if (roleSelect) selectedJobRole = roleSelect.value;
+        if (experienceSelect) {
+            selectedExperienceLevel = experienceSelect.value;
+        }
+        persistPreferences();
+
         stopSpeaking();
 
         practiceQuestionNumber = 0;
@@ -927,6 +2252,11 @@ startButtons.forEach((button) => {
         practiceEvaluations = [];
         practiceScores = [];
         previousPracticeQuestions = [];
+        practiceAnswers = [];
+        practiceSessionId = createRecordId();
+        practiceSessionStartedAt = Date.now();
+        activeSessionMode = "practice";
+        activeDraftAnswer = "";
 
         practiceModeActive = true;
 
@@ -982,6 +2312,8 @@ async function generatePracticeQuestion(sessionId = activeSessionId) {
             body: JSON.stringify({
 
                 category: selectedCategory,
+                jobRole: selectedJobRole,
+                experienceLevel: selectedExperienceLevel,
 
                 difficulty: practiceQuestionNumber < 2
                     ? "Beginner"
@@ -1129,6 +2461,8 @@ function displayPracticeQuestion() {
 
         <textarea
             id="practice-answer"
+            maxlength="12000"
+            aria-label="Your answer to the practice interview question"
             placeholder="Type your answer or use the microphone..."
             rows="6"
             style="
@@ -1157,6 +2491,10 @@ function displayPracticeQuestion() {
             🎤 Start Speaking
         </button>
 
+        <button id="practice-mic-cancel" type="button" class="btn btn-outline" disabled>
+            Cancel recording
+        </button>
+
         <p id="practice-mic-status" style="
             color:#a78bfa;
             margin-bottom:15px;
@@ -1175,20 +2513,33 @@ function displayPracticeQuestion() {
 
     `;
 
+    const practiceInput = document.getElementById("practice-answer");
+    practiceInput.value = activeDraftAnswer;
+    practiceInput.addEventListener("input", () => {
+        activeDraftAnswer = practiceInput.value;
+        persistActiveSession();
+    });
+
     document.getElementById("practice-mic")
         .addEventListener("click", () => {
 
             microphoneStartPromise = startMicrophone(
                 "practice-answer",
                 "practice-mic",
-                "practice-mic-status"
+                "practice-mic-status",
+                "practice-mic-cancel"
+
             );
 
         });
 
+    document.getElementById("practice-mic-cancel")
+        .addEventListener("click", cancelMicrophone);
+
     document.getElementById("submit-practice-answer")
         .addEventListener("click", evaluatePracticeAnswer);
 
+    persistActiveSession();
     speakQuestion(practiceQuestion);
 
 }
@@ -1222,6 +2573,8 @@ async function evaluatePracticeAnswer() {
         if (!isCurrentSession(sessionId)) return;
 
         answer = answerInput.value.trim();
+        activeDraftAnswer = answer;
+        persistActiveSession();
 
         if (!answer) {
             alert("Please enter or speak your answer first!");
@@ -1477,19 +2830,44 @@ async function evaluatePracticeAnswer() {
 
         }
 
+        const score = parseEvaluationScore(evaluation);
         practiceEvaluations.push(evaluation);
+        if (score !== null) practiceScores.push(score);
+        practiceAnswers.push({
+            question: practiceQuestion,
+            answer,
+            evaluation,
+            score
+        });
+        activeDraftAnswer = "";
 
-        const cleanEvaluation = evaluation.replace(/\*/g, "");
+        if (practiceQuestionNumber === totalPracticeQuestions) {
+            const durationSeconds = Math.max(
+                0,
+                Math.floor((Date.now() - practiceSessionStartedAt) / 1000)
+            );
+            const averageScore = practiceScores.length
+                ? practiceScores.reduce((sum, item) => sum + item, 0) /
+                    practiceScores.length
+                : null;
 
-        const scoreMatch = cleanEvaluation.match(
-            /Score:\s*(\d+(?:\.\d+)?)\s*\/\s*10/i
-        );
-
-        if (scoreMatch) {
-            const score = Number(scoreMatch[1]);
-            if (Number.isFinite(score) && score >= 0 && score <= 10) {
-                practiceScores.push(score);
-            }
+            saveCompletedSession({
+                id: practiceSessionId,
+                type: "practice",
+                category: selectedCategory,
+                jobRole: selectedJobRole,
+                experienceLevel: selectedExperienceLevel,
+                completedAt: new Date().toISOString(),
+                durationSeconds,
+                answers: practiceAnswers,
+                score: averageScore,
+                evaluation: practiceEvaluations.join("\n\n").slice(0, 60000)
+            });
+            activeSessionMode = null;
+            practiceModeActive = false;
+            removeActiveSession();
+        } else {
+            persistActiveSession();
         }
 
         displayPracticeEvaluation(evaluation);
@@ -1611,7 +2989,7 @@ function displayPracticeEvaluation(evaluation) {
     if (practiceQuestionNumber < totalPracticeQuestions) {
 
         document.getElementById("next-practice-question")
-            .addEventListener("click", generatePracticeQuestion);
+            .addEventListener("click", () => generatePracticeQuestion());
 
     } else {
 
@@ -1746,6 +3124,10 @@ function displayPracticeReport() {
             Practise Again
         </button>
 
+        <button id="download-practice-report" type="button" class="btn btn-outline">
+            Download report
+        </button>
+
     `;
 
     document.getElementById("restart-practice")
@@ -1755,6 +3137,14 @@ function displayPracticeReport() {
                 startButtons[0].click();
             }
 
+        });
+
+    document.getElementById("download-practice-report")
+        .addEventListener("click", () => {
+            const session = storedSessions.find(
+                item => item.id === practiceSessionId
+            );
+            if (session) downloadSessionReport(session);
         });
 
 }
@@ -1784,6 +3174,7 @@ if (interviewButton) {
         }
 
         const sessionId = beginNewSession();
+        if (sessionId === null) return;
 
         const roleSelect = document.getElementById("job-role");
 
@@ -1797,6 +3188,7 @@ if (interviewButton) {
         if (experienceSelect) {
             selectedExperienceLevel = experienceSelect.value;
         }
+        persistPreferences();
 
         stopSpeaking();
 
@@ -1807,6 +3199,10 @@ if (interviewButton) {
         interviewHistory = [];
 
         interviewFinished = false;
+        interviewSessionId = createRecordId();
+        interviewSessionStartedAt = Date.now();
+        activeSessionMode = "interview";
+        activeDraftAnswer = "";
 
         // RESET FOLLOW-UP COUNTER FOR NEW INTERVIEW
         currentFollowUpCount = 0;
@@ -1892,8 +3288,11 @@ async function startAIInterview(sessionId = activeSessionId) {
 
         interviewHistory.push({
             role: "interviewer",
-            content: data.reply
+            content: data.reply,
+            kind: data.transition || "main",
+            questionNumber: currentQuestion
         });
+        activeDraftAnswer = "";
 
         displayInterviewerMessage(data.reply);
 
@@ -2016,6 +3415,8 @@ function displayInterviewerMessage(message) {
 
                     <textarea
                         id="answer-input"
+                        maxlength="4000"
+                        aria-label="Your answer to the interview question"
                         placeholder="Type your answer or use the microphone..."
                         rows="5"
                         style="
@@ -2028,7 +3429,7 @@ function displayInterviewerMessage(message) {
                             font-size:16px;
                             resize:vertical;
                         "
-                    ></textarea>
+                    >${escapeHTML(activeDraftAnswer)}</textarea>
 
                     <br><br>
 
@@ -2042,6 +3443,10 @@ function displayInterviewerMessage(message) {
                         margin-bottom:10px;
                     ">
                         🎤 Start Speaking
+                    </button>
+
+                    <button id="interview-mic-cancel" type="button" class="btn btn-outline" disabled>
+                        Cancel recording
                     </button>
 
                     <p id="interview-mic-status" style="
@@ -2075,22 +3480,34 @@ function displayInterviewerMessage(message) {
 
     } else {
 
+        const answerInput = document.getElementById("answer-input");
+        answerInput.addEventListener("input", () => {
+            activeDraftAnswer = answerInput.value;
+            persistActiveSession();
+        });
+
         document.getElementById("interview-mic")
             .addEventListener("click", () => {
 
                 microphoneStartPromise = startMicrophone(
                     "answer-input",
                     "interview-mic",
-                    "interview-mic-status"
+                    "interview-mic-status",
+                    "interview-mic-cancel"
+
                 );
 
             });
+
+        document.getElementById("interview-mic-cancel")
+            .addEventListener("click", cancelMicrophone);
 
         document.getElementById("submit-answer")
             .addEventListener("click", submitInterviewAnswer);
 
     }
 
+    persistActiveSession();
     speakQuestion(message);
 
 }
@@ -2148,7 +3565,47 @@ async function evaluateCompletedInterview(sessionId = activeSessionId) {
             throw new Error("The final evaluation was empty.");
         }
 
+        const answers = collectInterviewAnswerPairs(interviewHistory);
+        if (answers.length < totalQuestions) {
+            throw new Error("The completed interview transcript is incomplete.");
+        }
+
         reportBox.textContent = data.evaluation;
+        reportBox.style.whiteSpace = "pre-wrap";
+
+        const durationSeconds = Math.max(
+            0,
+            Math.floor((Date.now() - interviewSessionStartedAt) / 1000)
+        );
+        saveCompletedSession({
+            id: interviewSessionId,
+            type: "interview",
+            category: selectedCategory,
+            jobRole: selectedJobRole,
+            experienceLevel: selectedExperienceLevel,
+            completedAt: new Date().toISOString(),
+            durationSeconds,
+            answers,
+            score: parseEvaluationScore(data.evaluation),
+            evaluation: data.evaluation.slice(0, 60000)
+        });
+        activeSessionMode = null;
+        removeActiveSession();
+
+        if (!document.getElementById("download-interview-report")) {
+            const downloadButton = document.createElement("button");
+            downloadButton.id = "download-interview-report";
+            downloadButton.type = "button";
+            downloadButton.className = "btn btn-outline";
+            downloadButton.textContent = "Download interview report";
+            downloadButton.addEventListener("click", () => {
+                const session = storedSessions.find(
+                    item => item.id === interviewSessionId
+                );
+                if (session) downloadSessionReport(session);
+            });
+            reportBox.after(downloadButton);
+        }
 
     } catch (error) {
 
@@ -2279,12 +3736,16 @@ async function submitInterviewAnswer() {
 
         interviewHistory.push({
             role: "candidate",
-            content: answer
+            content: answer,
+            questionNumber: currentQuestion
         });
 
         interviewHistory.push({
             role: "interviewer",
-            content: data.reply
+            content: data.reply,
+            kind: data.transition ||
+                (data.finished ? "complete" : "main"),
+            questionNumber: data.questionNumber
         });
 
         // RECEIVE UPDATED QUESTION NUMBER FROM BACKEND
@@ -2379,6 +3840,8 @@ if (getStartedButton) {
 // ==========================================
 
 loadInterviewOptions();
+mountChatBuddy();
+mountWorkspaceNavigation();
 
 
 // ==========================================
