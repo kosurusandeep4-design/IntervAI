@@ -18,6 +18,7 @@
     "multer": "^2.5.0"
   },
   "devDependencies": {
+    "vite": "^7.0.0",
     "vitest": "latest"
   }
 }

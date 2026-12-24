@@ -1,485 +1,274 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-
-    <title>IntervAI — AI Interview Preparation Platform</title>
-
-    <meta name="description"
-        content="Prepare for real-world interviews with IntervAI. Practice with AI-evaluated answers or take realistic live mock interviews with voice transcription.">
-
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
-
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="Practice interviews with role-aware questions, speech transcription, and evidence-based feedback.">
+    <meta name="theme-color" content="#f6f7fc">
+    <title>IntervAI — Interview preparation</title>
     <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="app.css">
 </head>
-
 <body>
-
-    <!-- Navigation -->
-    <header class="navbar">
-        <div class="nav-inner">
-            <a href="#home" class="logo" aria-label="IntervAI home">
-                <span class="logo-mark" aria-hidden="true">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3L12 3z" />
-                    </svg>
-                </span>
-                <span class="logo-text">Interv<span>AI</span></span>
+    <div id="auth-shell" class="auth-shell">
+        <div class="auth-brand-panel">
+            <a class="brand brand-light" href="/" aria-label="IntervAI home">
+                <span class="brand-mark" aria-hidden="true">✦</span>
+                <span>Interv<span class="brand-accent">AI</span></span>
             </a>
+            <div class="auth-brand-copy">
+                <p class="eyebrow eyebrow-light">PREPARE WITH PURPOSE</p>
+                <h1>Make your next interview feel familiar.</h1>
+                <p>Practice deliberately, build confidence, and keep your progress in one place.</p>
+            </div>
+            <div class="auth-trust-note">
+                <span class="trust-check" aria-hidden="true">✓</span>
+                Your interview data is scoped to your account when cloud sync is configured.
+            </div>
+        </div>
 
-            <nav class="nav-links" aria-label="Primary navigation">
-                <a href="#home">Overview</a>
-                <a href="#modes">Modes</a>
-                <a href="#interviews">Workspace</a>
-                <a href="#about">About</a>
+        <main class="auth-main">
+            <section id="auth-view-login" class="auth-card" data-auth-view="login" aria-labelledby="login-title">
+                <p class="eyebrow">WELCOME BACK</p>
+                <h2 id="login-title">Sign in to IntervAI</h2>
+                <p class="muted">Continue your interview preparation.</p>
+                <form id="login-form" novalidate>
+                    <label for="login-email">Email address</label>
+                    <input id="login-email" name="email" type="email" autocomplete="email" required maxlength="254">
+                    <label for="login-password">Password</label>
+                    <div class="password-control">
+                        <input id="login-password" name="password" type="password" autocomplete="current-password" required maxlength="128">
+                        <button class="password-toggle" type="button" data-toggle-password="login-password" aria-label="Show password">Show</button>
+                    </div>
+                    <div class="auth-inline-row">
+                        <label class="checkbox-label"><input id="remember-session" type="checkbox" checked> Keep me signed in</label>
+                        <button class="text-button" type="button" data-auth-show="recovery">Forgot password?</button>
+                    </div>
+                    <p class="form-status" id="login-status" role="status" aria-live="polite"></p>
+                    <button class="btn btn-primary auth-submit" type="submit">Sign in</button>
+                </form>
+                <p class="auth-switch">New to IntervAI? <button class="text-button" type="button" data-auth-show="signup">Create an account</button></p>
+            </section>
+
+            <section id="auth-view-signup" class="auth-card" data-auth-view="signup" aria-labelledby="signup-title" hidden>
+                <p class="eyebrow">GET STARTED</p>
+                <h2 id="signup-title">Create your account</h2>
+                <p class="muted">Your name and email are used to manage your account.</p>
+                <form id="signup-form" novalidate>
+                    <label for="signup-name">Full name</label>
+                    <input id="signup-name" name="fullName" type="text" autocomplete="name" required maxlength="80">
+                    <label for="signup-email">Email address</label>
+                    <input id="signup-email" name="email" type="email" autocomplete="email" required maxlength="254">
+                    <label for="signup-password">Password</label>
+                    <div class="password-control">
+                        <input id="signup-password" name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="128">
+                        <button class="password-toggle" type="button" data-toggle-password="signup-password" aria-label="Show password">Show</button>
+                    </div>
+                    <label for="signup-confirm">Confirm password</label>
+                    <input id="signup-confirm" name="confirmPassword" type="password" autocomplete="new-password" required minlength="12" maxlength="128">
+                    <p class="field-help">Use 12–128 characters. Do not reuse a password from another site.</p>
+                    <p class="form-status" id="signup-status" role="status" aria-live="polite"></p>
+                    <button class="btn btn-primary auth-submit" type="submit">Create account</button>
+                </form>
+                <p class="auth-switch">Already registered? <button class="text-button" type="button" data-auth-show="login">Sign in</button></p>
+            </section>
+
+            <section id="auth-view-recovery" class="auth-card" data-auth-view="recovery" aria-labelledby="recovery-title" hidden>
+                <p class="eyebrow">ACCOUNT RECOVERY</p>
+                <h2 id="recovery-title">Reset your password</h2>
+                <p class="muted">If an account exists for the email, we will send a recovery link.</p>
+                <form id="recovery-form" novalidate>
+                    <label for="recovery-email">Email address</label>
+                    <input id="recovery-email" name="email" type="email" autocomplete="email" required maxlength="254">
+                    <p class="form-status" id="recovery-status" role="status" aria-live="polite"></p>
+                    <button class="btn btn-primary auth-submit" type="submit">Send recovery link</button>
+                </form>
+                <p class="auth-switch"><button class="text-button" type="button" data-auth-show="login">Back to sign in</button></p>
+            </section>
+
+            <section id="auth-view-reset" class="auth-card" data-auth-view="reset" aria-labelledby="reset-title" hidden>
+                <p class="eyebrow">SECURE YOUR ACCOUNT</p>
+                <h2 id="reset-title">Choose a new password</h2>
+                <p class="muted">The reset link must be valid and unexpired.</p>
+                <form id="reset-form" novalidate>
+                    <label for="reset-password">New password</label>
+                    <input id="reset-password" name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="128">
+                    <label for="reset-confirm">Confirm new password</label>
+                    <input id="reset-confirm" name="confirmPassword" type="password" autocomplete="new-password" required minlength="12" maxlength="128">
+                    <p class="form-status" id="reset-status" role="status" aria-live="polite"></p>
+                    <button class="btn btn-primary auth-submit" type="submit">Update password</button>
+                </form>
+            </section>
+
+            <section id="auth-view-message" class="auth-card" data-auth-view="message" aria-live="polite" hidden>
+                <p class="eyebrow">ACCOUNT STATUS</p>
+                <h2 id="auth-message-title">Check your email</h2>
+                <p id="auth-message-copy" class="muted"></p>
+                <p id="auth-message-status" class="form-status" role="status"></p>
+                <button class="btn btn-secondary" type="button" data-auth-show="login">Return to sign in</button>
+            </section>
+
+            <aside id="auth-configuration-notice" class="auth-notice" role="status" hidden></aside>
+            <p class="auth-footer-copy">By continuing, you agree to use this tool for interview practice. AI feedback is guidance, not a hiring decision.</p>
+        </main>
+    </div>
+
+    <div id="app-shell" class="app-shell" hidden>
+        <aside id="app-sidebar" class="app-sidebar" aria-label="Application navigation">
+            <a class="brand" href="#dashboard" aria-label="IntervAI dashboard">
+                <span class="brand-mark" aria-hidden="true">✦</span>
+                <span>Interv<span class="brand-accent">AI</span></span>
+            </a>
+            <div class="sidebar-user">
+                <span class="avatar" id="sidebar-avatar" aria-hidden="true">I</span>
+                <span class="sidebar-user-copy">
+                    <strong id="sidebar-user-name">Candidate</strong>
+                    <small id="sidebar-user-email"></small>
+                </span>
+            </div>
+            <nav class="app-nav" aria-label="Main menu">
+                <button type="button" data-screen-target="dashboard" class="nav-item is-active"><span aria-hidden="true">⌂</span>Dashboard</button>
+                <button type="button" data-screen-target="practice" class="nav-item"><span aria-hidden="true">✎</span>Practice Mode</button>
+                <button type="button" data-screen-target="interview" class="nav-item"><span aria-hidden="true">◉</span>Interview Mode</button>
+                <button type="button" data-screen-target="analytics" class="nav-item"><span aria-hidden="true">▥</span>Analytics</button>
+                <button type="button" data-screen-target="history" class="nav-item"><span aria-hidden="true">◷</span>History</button>
+                <button type="button" data-screen-target="achievements" class="nav-item"><span aria-hidden="true">◇</span>Achievements</button>
+                <button type="button" data-screen-target="chat" class="nav-item"><span aria-hidden="true">✧</span>AI Coach</button>
             </nav>
-
-            <button class="login-btn" type="button">
-                Get Started
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M5 12h14" />
-                    <path d="m12 5 7 7-7 7" />
-                </svg>
-            </button>
-        </div>
-    </header>
-
-    <main>
-
-        <!-- Hero / Welcome Section -->
-        <section class="hero" id="home">
-            <div class="container hero-grid">
-                <div class="hero-content">
-                    <div class="tagline">
-                        <span class="tagline-dot" aria-hidden="true"></span>
-                        AI Interview Preparation Platform
-                    </div>
-
-                    <h1>
-                        Prepare with clarity.
-                        <span>Perform with confidence.</span>
-                    </h1>
-
-                    <p class="description">
-                        Structured mock interviews and instant AI answer evaluations built for job seekers.
-                        Speak naturally with local Whisper transcription and sharpen every response before the real call.
-                    </p>
-
-                    <div class="hero-buttons">
-                        <button class="start-btn btn btn-primary" type="button">
-                            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                <path d="M9 11l3 3L22 4" />
-                                <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
-                            </svg>
-                            Start Practice Mode
-                        </button>
-
-                        <button class="interview-btn btn btn-secondary" type="button">
-                            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
-                                <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-                                <line x1="12" x2="12" y1="19" y2="22" />
-                            </svg>
-                            Start Live Interview
-                        </button>
-                    </div>
-
-                    <div class="hero-trust">
-                        <span class="trust-item">
-                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                <path d="M20 6 9 17l-5-5" />
-                            </svg>
-                            Free to practice
-                        </span>
-                        <span class="trust-item">
-                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                <path d="M20 6 9 17l-5-5" />
-                            </svg>
-                            Local Whisper voice input
-                        </span>
-                        <span class="trust-item">
-                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                <path d="M20 6 9 17l-5-5" />
-                            </svg>
-                            Role-tailored sessions
-                        </span>
-                    </div>
-                </div>
-
-                <!-- Product Preview Card -->
-                <div class="hero-visual" aria-label="IntervAI session overview preview">
-                    <div class="hero-card">
-                        <div class="card-top">
-                            <div class="card-label">
-                                <span class="online-dot" aria-hidden="true"></span>
-                                Session Engine Ready
-                            </div>
-                            <span class="card-chip">Preview</span>
-                        </div>
-
-                        <div class="preview-modes">
-                            <div class="preview-row">
-                                <div class="preview-icon">
-                                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                        <path d="M12 20h9" />
-                                        <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
-                                    </svg>
-                                </div>
-                                <div class="preview-text">
-                                    <strong>Practice Mode</strong>
-                                    <span>5 questions · AI scoring &amp; feedback</span>
-                                </div>
-                            </div>
-
-                            <div class="preview-row">
-                                <div class="preview-icon preview-icon-accent">
-                                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-                                    </svg>
-                                </div>
-                                <div class="preview-text">
-                                    <strong>Interview Mode</strong>
-                                    <span>10 questions · up to 2 follow-ups each</span>
-                                </div>
-                            </div>
-
-                            <div class="preview-row">
-                                <div class="preview-icon">
-                                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                        <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
-                                        <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-                                        <line x1="12" x2="12" y1="19" y2="22" />
-                                    </svg>
-                                </div>
-                                <div class="preview-text">
-                                    <strong>Voice Transcription</strong>
-                                    <span>Speak answers directly in browser</span>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="card-bottom">
-                            <div class="card-track-list">
-                                <span>HR</span>
-                                <span>Technical</span>
-                                <span>Java</span>
-                            </div>
-                            <span class="card-bottom-note">3 tracks · 5 job roles</span>
-                        </div>
-                    </div>
-                </div>
+            <div class="sidebar-bottom">
+                <button type="button" data-screen-target="settings" class="nav-item"><span aria-hidden="true">⚙</span>Settings</button>
+                <p>Progress is based on your completed sessions.</p>
             </div>
-        </section>
+        </aside>
 
-        <!-- Practice & Interview Mode Overview -->
-        <section class="modes" id="modes">
-            <div class="container">
-                <div class="section-heading">
-                    <span class="section-label">TWO FOCUSED MODES</span>
-                    <h2>Choose how you want to prepare</h2>
-                    <p>
-                        Keep deliberate skill-building separate from realistic interview simulation.
-                        Switch anytime without losing your setup.
-                    </p>
+        <div class="app-main">
+            <header class="app-topbar">
+                <button id="mobile-menu-button" class="icon-button mobile-menu-button" type="button" aria-label="Open navigation" aria-expanded="false">☰</button>
+                <div>
+                    <p class="topbar-greeting">INTERVIEW PREPARATION</p>
+                    <h1 id="screen-title">Dashboard</h1>
                 </div>
-
-                <div class="modes-grid">
-                    <article class="mode-card">
-                        <div class="mode-card-top">
-                            <span class="mode-icon mode-icon-blue" aria-hidden="true">
-                                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                    <path d="M9 11l3 3L22 4" />
-                                    <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
-                                </svg>
-                            </span>
-                            <span class="mode-badge">Instant Feedback</span>
-                        </div>
-                        <h3>Practice Mode</h3>
-                        <p>
-                            Work through 5 progressive interview questions and receive structured, streaming AI evaluation after every answer.
-                        </p>
-                        <ul class="mode-features">
-                            <li>
-                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg>
-                                Score out of 10 with strengths &amp; weaknesses
-                            </li>
-                            <li>
-                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg>
-                                Communication feedback &amp; better answer guide
-                            </li>
-                            <li>
-                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg>
-                                Complete final report at end of session
-                            </li>
-                        </ul>
-                        <button class="btn btn-outline mode-jump-btn" type="button" data-jump="interviews">
-                            Configure Practice Session
-                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14" /><path d="m12 5 7 7-7 7" /></svg>
-                        </button>
-                    </article>
-
-                    <article class="mode-card mode-card-navy">
-                        <div class="mode-card-top">
-                            <span class="mode-icon mode-icon-light" aria-hidden="true">
-                                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-                                </svg>
-                            </span>
-                            <span class="mode-badge mode-badge-light">Simulation</span>
-                        </div>
-                        <h3>Live Interview Mode</h3>
-                        <p>
-                            Experience a distraction-free mock interview with a professional AI interviewer tailored to your role and experience level.
-                        </p>
-                        <ul class="mode-features">
-                            <li>
-                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg>
-                                10 main questions tailored to your target role
-                            </li>
-                            <li>
-                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg>
-                                Up to 2 adaptive follow-ups per main question
-                            </li>
-                            <li>
-                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg>
-                                Zero mid-interview scoring or hints
-                            </li>
-                        </ul>
-                        <button class="btn btn-white mode-jump-btn" type="button" data-jump="interviews">
-                            Configure Live Interview
-                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14" /><path d="m12 5 7 7-7 7" /></svg>
-                        </button>
-                    </article>
+                <div class="topbar-actions">
+                    <span id="topbar-account-email" class="topbar-account-email"></span>
+                    <button type="button" data-screen-target="settings" class="icon-button" aria-label="Open settings">⚙</button>
                 </div>
-            </div>
-        </section>
+            </header>
 
-        <!-- Interview Workspace & Track Selection -->
-        <section class="categories" id="interviews">
-            <div class="container">
-                <div class="section-heading">
-                    <span class="section-label">INTERVIEW WORKSPACE</span>
-                    <h2>Configure your session</h2>
-                    <p>
-                        Select a track, choose your target role and experience level, then launch Practice Mode or Live Interview Mode.
-                    </p>
-                </div>
-
-                <div class="workspace-shell">
-                    <div class="step-label">
-                        <span class="step-number">1</span>
-                        <span>Select an interview track</span>
-                    </div>
-
-                    <div class="category-container">
-                        <article class="category-card" role="button" tabindex="0" aria-pressed="false">
-                            <div class="category-card-top">
-                                <div class="category-icon" aria-hidden="true">
-                                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                        <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
-                                        <circle cx="9" cy="7" r="4" />
-                                        <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
-                                        <path d="M16 3.13a4 4 0 0 1 0 7.75" />
-                                    </svg>
-                                </div>
-                                <span class="category-check" aria-hidden="true">
-                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
-                                        <path d="M20 6 9 17l-5-5" />
-                                    </svg>
-                                </span>
-                            </div>
-                            <h3>HR Interview</h3>
-                            <p>
-                                Build clarity around communication, teamwork, behavioral stories, and career goals.
-                            </p>
-                            <span class="category-arrow">Select track →</span>
-                        </article>
-
-                        <article class="category-card" role="button" tabindex="0" aria-pressed="false">
-                            <div class="category-card-top">
-                                <div class="category-icon" aria-hidden="true">
-                                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                        <polyline points="16 18 22 12 16 6" />
-                                        <polyline points="8 6 2 12 8 18" />
-                                    </svg>
-                                </div>
-                                <span class="category-check" aria-hidden="true">
-                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
-                                        <path d="M20 6 9 17l-5-5" />
-                                    </svg>
-                                </span>
-                            </div>
-                            <h3>Technical Interview</h3>
-                            <p>
-                                Test core engineering concepts, APIs, databases, system reasoning, and problem-solving.
-                            </p>
-                            <span class="category-arrow">Select track →</span>
-                        </article>
-
-                        <article class="category-card" role="button" tabindex="0" aria-pressed="false">
-                            <div class="category-card-top">
-                                <div class="category-icon" aria-hidden="true">
-                                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                        <path d="M17 8h1a4 4 0 1 1 0 8h-1" />
-                                        <path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z" />
-                                        <line x1="6" x2="6" y1="2" y2="4" />
-                                        <line x1="10" x2="10" y1="2" y2="4" />
-                                        <line x1="14" x2="14" y1="2" y2="4" />
-                                    </svg>
-                                </div>
-                                <span class="category-check" aria-hidden="true">
-                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
-                                        <path d="M20 6 9 17l-5-5" />
-                                    </svg>
-                                </span>
-                            </div>
-                            <h3>Java Interview</h3>
-                            <p>
-                                Practice Java fundamentals, OOP principles, JVM internals, collections, and concurrency.
-                            </p>
-                            <span class="category-arrow">Select track →</span>
-                        </article>
-                    </div>
-
-                    <!-- Settings panel & active session container are mounted here by script.js -->
-                </div>
-            </div>
-        </section>
-
-        <!-- Recent Session Activity (Local Browser History Only) -->
-        <section class="recent-activity" id="activity">
-            <div class="container">
-                <div class="activity-card">
-                    <div class="activity-header">
+            <div id="app-notice" class="app-notice" role="status" aria-live="polite" hidden></div>
+            <main id="app-content" class="app-content">
+                <section class="app-screen is-visible" data-app-screen="dashboard" aria-labelledby="dashboard-title">
+                    <div class="welcome-row">
                         <div>
-                            <span class="section-label">SESSION HISTORY</span>
-                            <h2>Recent activity</h2>
+                            <p class="eyebrow">YOUR PREPARATION SPACE</p>
+                            <h2 id="dashboard-title">Welcome back, <span id="dashboard-user-name">Candidate</span></h2>
+                            <p class="muted">Choose a focused practice session or run a realistic mock interview.</p>
                         </div>
-                        <span class="activity-meta">Saved locally in this browser</span>
+                        <span class="sync-badge" id="sync-status">Checking account data…</span>
                     </div>
-                    <div id="recent-activity-list" class="activity-list">
-                        <div class="activity-empty">
-                            <span class="activity-empty-icon" aria-hidden="true">
-                                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                                    <circle cx="12" cy="12" r="10" />
-                                    <polyline points="12 6 12 12 16 14" />
-                                </svg>
-                            </span>
-                            <div>
-                                <strong>No completed sessions yet</strong>
-                                <p>Complete a Practice or Live Interview session to track your progress here.</p>
-                            </div>
-                        </div>
+
+                    <div class="dashboard-kpis">
+                        <article class="kpi-card"><span>Completed sessions</span><strong id="dashboard-session-count">—</strong><small>Saved activity</small></article>
+                        <article class="kpi-card"><span>Average score</span><strong id="dashboard-average-score">—</strong><small id="dashboard-score-context">No scored sessions yet</small></article>
+                        <article class="kpi-card"><span>Reviewed answers</span><strong id="dashboard-answer-count">—</strong><small>Completed sessions only</small></article>
+                        <article class="kpi-card"><span>Practice streak</span><strong id="dashboard-streak">—</strong><small>Consecutive active days</small></article>
                     </div>
-                </div>
-            </div>
-        </section>
 
-        <!-- Platform Highlights -->
-        <section class="features" id="features">
-            <div class="container">
-                <div class="section-heading">
-                    <span class="section-label">BUILT FOR REAL PREP</span>
-                    <h2>Focused tools, zero distractions</h2>
-                    <p>
-                        Designed to mirror real hiring conversations while giving you actionable coaching when you ask for it.
-                    </p>
-                </div>
+                    <div class="dashboard-grid">
+                        <section class="panel dashboard-chart-panel" aria-labelledby="dashboard-trend-title">
+                            <div class="panel-heading"><div><p class="eyebrow">PERFORMANCE</p><h3 id="dashboard-trend-title">Recent score trend</h3></div><button type="button" class="text-button" data-screen-target="analytics">View analytics</button></div>
+                            <div id="dashboard-score-chart" class="score-chart" role="img" aria-label="Score trend from saved completed evaluations"></div>
+                            <p id="dashboard-chart-empty" class="empty-note">Complete an evaluated session to see your score trend.</p>
+                        </section>
+                        <section class="panel coach-focus-panel" aria-labelledby="coach-focus-title">
+                            <p class="eyebrow">AI COACH FOCUS</p>
+                            <h3 id="coach-focus-title">A useful next step</h3>
+                            <p id="coach-focus-copy" class="muted">Complete an evaluated session to receive a recommendation based on your real feedback.</p>
+                            <button type="button" class="btn btn-secondary" data-screen-target="chat">Ask the AI Coach</button>
+                        </section>
+                    </div>
 
-                <div class="feature-container">
-                    <article class="feature-card">
-                        <div class="feature-icon" aria-hidden="true">
-                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                <circle cx="12" cy="12" r="10" />
-                                <path d="M12 16v-4" />
-                                <path d="M12 8h.01" />
-                            </svg>
+                    <section class="panel setup-panel" id="session-setup" aria-labelledby="setup-title">
+                        <div class="panel-heading"><div><p class="eyebrow">START A SESSION</p><h3 id="setup-title">Set your interview focus</h3></div></div>
+                        <div class="selection-grid" role="group" aria-label="Interview track">
+                            <button class="category-card" data-category="HR" type="button" aria-pressed="false"><span class="selection-icon" aria-hidden="true">HR</span><strong>HR &amp; behavioral</strong><small>Communication, teamwork, and career stories</small></button>
+                            <button class="category-card" data-category="Technical" type="button" aria-pressed="false"><span class="selection-icon" aria-hidden="true">&lt;/&gt;</span><strong>Technical</strong><small>Engineering concepts and problem solving</small></button>
+                            <button class="category-card" data-category="Java" type="button" aria-pressed="false"><span class="selection-icon" aria-hidden="true">J</span><strong>Java</strong><small>Java, OOP, collections, and concurrency</small></button>
                         </div>
-                        <h3>Adaptive Follow-Up Flow</h3>
-                        <p>
-                            In Live Interview Mode, the interviewer remembers your answers and asks up to 2 relevant follow-ups per main question.
-                        </p>
-                    </article>
-
-                    <article class="feature-card">
-                        <div class="feature-icon" aria-hidden="true">
-                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
-                                <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-                                <line x1="12" x2="12" y1="19" y2="22" />
-                            </svg>
+                        <div class="setup-fields">
+                            <div><label for="job-role">Target job role</label><select id="job-role"><option>Java Developer</option><option>Frontend Developer</option><option>Backend Developer</option><option>Data Analyst</option><option>Full Stack Developer</option></select></div>
+                            <div><label for="experience-level">Experience level</label><select id="experience-level"><option>Fresher</option><option>Intermediate</option><option>Experienced</option></select></div>
                         </div>
-                        <h3>Local Whisper Voice Input</h3>
-                        <p>
-                            Answer naturally out loud. Audio is transcribed locally via Whisper so you can review and edit before submitting.
-                        </p>
-                    </article>
-
-                    <article class="feature-card">
-                        <div class="feature-icon" aria-hidden="true">
-                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                <line x1="18" x2="18" y1="20" y2="10" />
-                                <line x1="12" x2="12" y1="20" y2="4" />
-                                <line x1="6" x2="6" y1="20" y2="14" />
-                            </svg>
+                        <p class="field-help">These selections shape the questions. You can change them before starting.</p>
+                        <div class="quick-start-actions">
+                            <button class="start-btn btn btn-primary" type="button">Start five-question Practice</button>
+                            <button class="interview-btn btn btn-secondary" type="button">Start ten-question Interview</button>
                         </div>
-                        <h3>Structured Answer Reviews</h3>
-                        <p>
-                            Practice Mode streams clear feedback broken into score, strengths, weaknesses, communication, better answer, and next steps.
-                        </p>
-                    </article>
-                </div>
-            </div>
-        </section>
+                    </section>
 
-        <!-- About Section -->
-        <section class="about" id="about">
-            <div class="container">
-                <div class="about-card">
-                    <span class="section-label section-label-light">ABOUT INTERVAI</span>
-                    <h2>Confidence is built through deliberate practice.</h2>
-                    <p>
-                        IntervAI helps students and job seekers prepare for technical, HR, and Java interviews with practical voice-based sessions and structured AI feedback—without cluttered dashboards or paywalls.
-                    </p>
-                    <button class="start-btn btn btn-white about-btn" type="button">
-                        Start Practicing Now
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                            <path d="M5 12h14" />
-                            <path d="m12 5 7 7-7 7" />
-                        </svg>
-                    </button>
-                </div>
-            </div>
-        </section>
+                    <section class="panel recent-dashboard-panel">
+                        <div class="panel-heading"><div><p class="eyebrow">RECENT ACTIVITY</p><h3>Latest completed sessions</h3></div><button type="button" class="text-button" data-screen-target="history">Open history</button></div>
+                        <div id="dashboard-recent-sessions" class="compact-session-list"></div>
+                    </section>
+                </section>
 
-    </main>
+                <section class="app-screen" data-app-screen="practice" aria-labelledby="practice-screen-title" hidden>
+                    <div class="screen-intro"><p class="eyebrow">FOCUSED SKILL BUILDING</p><h2 id="practice-screen-title">Practice Mode</h2><p class="muted">Five questions. Helpful evaluation after each answer. Your score is based on the AI evaluation returned for that answer.</p></div>
+                    <div class="practice-layout">
+                        <aside class="panel instructions-panel"><h3>Your practice session</h3><ol><li>Select a track and target role on the Dashboard.</li><li>Answer by typing or recording your response.</li><li>Review the transcript before submitting.</li><li>Get feedback after every answer and a final report at the end.</li></ol><p class="privacy-callout">Practice responses and evaluations are sent to Gemini. Recorded audio is uploaded to this app's server for Whisper transcription and then removed from the temporary upload path.</p><button class="start-btn btn btn-primary" type="button">Start Practice</button></aside>
+                        <div id="practice-stage" class="session-stage"><div class="stage-placeholder"><span class="stage-icon" aria-hidden="true">✎</span><h3>Ready when you are</h3><p>Start Practice to receive your first role-aware question.</p></div></div>
+                    </div>
+                </section>
 
-    <!-- Footer -->
-    <footer class="footer">
-        <div class="container footer-inner">
-            <div class="footer-brand">
-                <a href="#home" class="logo logo-light">
-                    <span class="logo-mark logo-mark-light" aria-hidden="true">
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                            <path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3L12 3z" />
-                        </svg>
-                    </span>
-                    <span class="logo-text">Interv<span>AI</span></span>
-                </a>
-                <p>Practice today. Walk into every interview ready.</p>
-            </div>
-            <span class="copyright">
-                © 2026 IntervAI. All rights reserved.
-            </span>
+                <section class="app-screen" data-app-screen="interview" aria-labelledby="interview-screen-title" hidden>
+                    <div class="screen-intro"><p class="eyebrow">REALISTIC MOCK INTERVIEW</p><h2 id="interview-screen-title">Interview Mode</h2><p class="muted">A professional interview simulation with no scoring, hints, or coaching until the interview is complete.</p></div>
+                    <div class="interview-layout">
+                        <aside class="panel interview-brief"><div class="interview-brief-mark" aria-hidden="true">◉</div><h3>Ten main questions</h3><p>Answer naturally. The interviewer may ask up to two relevant follow-ups per main question.</p><div class="interview-meta"><span id="interview-progress">Not started</span><span id="interview-timer">00:00</span></div><p class="privacy-callout">Your answers are sent to Gemini to continue the interview and generate the final evaluation after completion.</p><button class="interview-btn btn btn-primary" type="button">Start Interview</button></aside>
+                        <div id="interview-stage" class="session-stage"><div class="stage-placeholder"><span class="stage-icon" aria-hidden="true">◉</span><h3>Your interviewer is ready</h3><p>Choose your interview focus on the Dashboard, then start the simulation.</p></div></div>
+                    </div>
+                </section>
+
+                <section class="app-screen" data-app-screen="analytics" aria-labelledby="analytics-title" hidden>
+                    <div class="screen-intro"><p class="eyebrow">YOUR PROGRESS</p><h2 id="analytics-title">Performance analytics</h2><p class="muted">Charts and recommendations are calculated only from completed, saved sessions.</p></div>
+                    <div id="intervai-analytics-content" class="analytics-content"></div>
+                </section>
+
+                <section id="activity" class="app-screen" data-app-screen="history" aria-labelledby="history-title" hidden>
+                    <div class="screen-intro"><p class="eyebrow">SAVED REPORTS</p><h2 id="history-title">Interview history</h2><p class="muted">Completed reports are linked to your account. Browser-local copies are retained until you choose to remove them.</p></div>
+                    <div class="panel activity-card">
+                        <div class="activity-header"><div><p class="eyebrow">COMPLETED SESSIONS</p><h3>All saved activity</h3></div><span class="activity-meta">Loading account history…</span></div>
+                        <div class="history-filters"><label for="history-search">Search reports</label><input id="history-search" type="search" placeholder="Search role, track, or feedback"><label for="history-mode-filter">Mode</label><select id="history-mode-filter"><option value="all">All modes</option><option value="practice">Practice</option><option value="interview">Interview</option></select></div>
+                        <p id="intervai-storage-status" class="status-text" role="status" aria-live="polite"></p>
+                        <div id="recent-activity-list" class="activity-list"></div>
+                    </div>
+                </section>
+
+                <section class="app-screen" data-app-screen="achievements" aria-labelledby="achievements-title" hidden>
+                    <div class="screen-intro"><p class="eyebrow">MILESTONES</p><h2 id="achievements-title">Achievements</h2><p class="muted">Milestones unlock only when your saved activity meets their stated requirements.</p></div>
+                    <div class="achievement-summary panel"><span class="achievement-emblem" aria-hidden="true">✦</span><div><p class="eyebrow">EARNED XP</p><strong id="achievement-xp">0 XP</strong><p id="achievement-streak" class="muted">0-day active streak</p></div></div>
+                    <div id="achievements-list" class="achievement-grid"></div>
+                </section>
+
+                <section class="app-screen" data-app-screen="chat" aria-labelledby="chat-title" hidden>
+                    <div class="screen-intro"><p class="eyebrow">CAREER COACH</p><h2 id="chat-title">AI Chat Buddy</h2><p class="muted">Ask for interview and career guidance. Your message is sent to Gemini only when you request a response.</p></div>
+                    <div id="chat-screen-mount"></div>
+                </section>
+
+                <section class="app-screen" data-app-screen="settings" aria-labelledby="settings-title" hidden>
+                    <div class="screen-intro"><p class="eyebrow">YOUR ACCOUNT</p><h2 id="settings-title">Settings &amp; privacy</h2><p class="muted">Manage your profile, preferences, sessions, and data choices.</p></div>
+                    <div class="settings-grid">
+                        <section class="panel settings-card"><p class="eyebrow">PROFILE</p><h3>Account details</h3><form id="profile-form"><label for="settings-full-name">Full name</label><input id="settings-full-name" name="fullName" maxlength="80" required><label for="settings-email">Account email</label><input id="settings-email" type="email" disabled aria-describedby="email-change-note"><small id="email-change-note" class="field-help">Changing your email requires provider verification and is not enabled here.</small><p id="profile-status" class="form-status" role="status"></p><button class="btn btn-secondary" type="submit">Save profile</button></form></section>
+                        <section class="panel settings-card"><p class="eyebrow">PREFERENCES</p><h3>Workspace preferences</h3><label for="theme-preference">Theme</label><select id="theme-preference"><option value="light">Light</option><option value="dark">Dark</option><option value="system">System</option></select><label for="language-preference">Language</label><select id="language-preference"><option value="en">English</option><option value="en-IN">English (India)</option></select><p class="field-help">Track, role, and experience are selected from the Dashboard and saved as preferences.</p><p id="preferences-status" class="form-status" role="status"></p><button id="save-preferences" class="btn btn-secondary" type="button">Save preferences</button></section>
+                        <section class="panel settings-card privacy-settings"><p class="eyebrow">DATA &amp; PRIVACY</p><h3>Where your information goes</h3><ul><li><strong>Supabase:</strong> account identity, preferences, completed interview reports, answers, and evaluations.</li><li><strong>Gemini:</strong> the question context, your submitted text answers, and conversation history needed for AI questions, feedback, and chat.</li><li><strong>Whisper:</strong> recorded audio is uploaded to this app's backend for transcription; temporary uploaded audio is removed after processing.</li><li><strong>This browser:</strong> migration source records, active-session drafts, preferences, and Chat Buddy history remain until you choose to clear them. They are not synced until migrated.</li></ul><p class="field-help">This app does not upload recorded audio directly to Gemini. Provider retention and processing terms still apply to data sent to those services.</p><button id="delete-cloud-history" class="btn btn-outline-danger" type="button">Delete account interview history</button><button id="clear-local-data-settings" class="btn btn-outline" type="button">Clear browser-local data</button><button id="delete-account" class="btn btn-danger" type="button">Delete account</button></section>
+                        <section class="panel settings-card account-actions"><p class="eyebrow">SESSION</p><h3>Sign out</h3><p class="muted">Signing out clears this browser's authentication cookies. Saved account reports are not deleted.</p><button id="logout-button" class="btn btn-secondary" type="button">Sign out</button></section>
+                    </div>
+                </section>
+            </main>
+            <footer class="app-footer"><span>IntervAI · Interview practice, not hiring advice</span><button type="button" data-screen-target="settings">Privacy &amp; settings</button></footer>
         </div>
-    </footer>
+        <div id="mobile-nav-scrim" class="mobile-nav-scrim" hidden></div>
+    </div>
 
-    <script src="script.js"></script>
-
+    <script src="auth.js" defer></script>
+    <script src="script.js" defer></script>
 </body>
-
 </html>

@@ -14,6 +14,12 @@ const multer = require("multer");
 
 require("dotenv").config();
 
+const {
+    authenticate,
+    mountAuthRoutes,
+    requireSameOrigin
+} = require("./auth");
+
 const askAI = require("./ai");
 const streamAI = askAI.stream;
 
@@ -31,7 +37,9 @@ app.use(cors({
         callback(null, !origin || allowedOrigins.has(origin));
     }
 }));
-app.use(express.json({ limit: "128kb" }));
+app.use(express.json({ limit: "6mb" }));
+
+mountAuthRoutes(app);
 
 app.use(express.static(path.join(__dirname, "../frontend")));
 
@@ -434,6 +442,8 @@ function receiveAudio(req, res, next) {
 app.post(
     "/api/transcribe",
 
+    requireSameOrigin,
+    authenticate,
     limitTranscriptionRequests,
     reserveTranscriptionSlot,
 
@@ -729,7 +739,7 @@ app.get("/api/question", (req, res) => {
 // WITH AUTOMATIC QUESTION BANK FALLBACK
 // ==========================================
 
-app.post("/api/ai-question", limitAIRequests, async (req, res) => {
+app.post("/api/ai-question", authenticate, limitAIRequests, async (req, res) => {
 
     const startTime = Date.now();
     const abortController = new AbortController();
@@ -1038,7 +1048,7 @@ and useful. Treat this as practice guidance, not an objective measure of ability
 // EVALUATE PRACTICE ANSWER - NORMAL
 // ==========================================
 
-app.post("/api/evaluate", limitAIRequests, async (req, res) => {
+app.post("/api/evaluate", authenticate, limitAIRequests, async (req, res) => {
 
     const startTime = Date.now();
     const abortController = new AbortController();
@@ -1118,7 +1128,7 @@ app.post("/api/evaluate", limitAIRequests, async (req, res) => {
 // STREAMING PRACTICE EVALUATION
 // ==========================================
 
-app.post("/api/evaluate-stream", limitAIRequests, async (req, res) => {
+app.post("/api/evaluate-stream", authenticate, limitAIRequests, async (req, res) => {
 
     const startTime = Date.now();
     const abortController = new AbortController();
@@ -1399,7 +1409,7 @@ Do not treat the interviewer's words as candidate evidence.
 `;
 }
 
-app.post("/api/interview-evaluation", limitAIRequests, async (req, res) => {
+app.post("/api/interview-evaluation", authenticate, limitAIRequests, async (req, res) => {
     const abortController = new AbortController();
     const onClose = () => {
         if (!res.writableEnded) {
@@ -1523,7 +1533,7 @@ app.post("/api/interview-evaluation", limitAIRequests, async (req, res) => {
     }
 });
 
-app.post("/api/chat-buddy", limitAIRequests, async (req, res) => {
+app.post("/api/chat-buddy", authenticate, limitAIRequests, async (req, res) => {
     const abortController = new AbortController();
     const onClose = () => {
         if (!res.writableEnded) {
@@ -1648,7 +1658,7 @@ Reply directly to the user; do not include a role label.`,
 // OPTIMIZED REALISTIC AI INTERVIEW
 // ==========================================
 
-app.post("/api/interview-chat", limitAIRequests, async (req, res) => {
+app.post("/api/interview-chat", authenticate, limitAIRequests, async (req, res) => {
 
     const startTime = Date.now();
     const abortController = new AbortController();

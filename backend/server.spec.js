@@ -1,11 +1,20 @@
-const http = require("node:http");
-const { afterAll, beforeAll, describe, expect, it, vi } = require("vitest");
+import http from "node:http";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
 const { app, createRateLimiter } = require("./server");
 
 let server;
 let port;
 
-function requestJson(path, method, body) {
+const authenticatedCookies =
+    "intervai_access=mock-access-token; intervai_refresh=mock-refresh-token";
+const authenticatedUser = {
+    id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    email: "candidate@example.test",
+    user_metadata: { full_name: "Test Candidate" }
+};
+
+function requestJson(path, method, body, headers = {}) {
     return new Promise((resolve, reject) => {
         const payload = body === undefined ? null : JSON.stringify(body);
         const request = http.request({
@@ -13,12 +22,15 @@ function requestJson(path, method, body) {
             port,
             path,
             method,
-            headers: payload
-                ? {
-                    "Content-Type": "application/json",
-                    "Content-Length": Buffer.byteLength(payload)
-                }
-                : {}
+            headers: {
+                ...(payload
+                    ? {
+                        "Content-Type": "application/json",
+                        "Content-Length": Buffer.byteLength(payload)
+                    }
+                    : {}),
+                ...headers
+            }
         }, (response) => {
             let responseBody = "";
 
@@ -37,7 +49,8 @@ function requestJson(path, method, body) {
 
                 resolve({
                     status: response.statusCode,
-                    body: parsedBody
+                    body: parsedBody,
+                    headers: response.headers
                 });
             });
         });
@@ -49,6 +62,28 @@ function requestJson(path, method, body) {
         }
 
         request.end();
+    });
+}
+
+function requestAuthenticatedJson(path, method, body) {
+    return requestJson(path, method, body, {
+        Cookie: authenticatedCookies
+    });
+}
+
+function stubSupabaseAndAI(aiFetch) {
+    vi.stubEnv("SUPABASE_URL", "https://supabase.example.test");
+    vi.stubEnv("SUPABASE_PUBLISHABLE_KEY", "mock-publishable-key");
+    vi.stubEnv("SITE_URL", "http://127.0.0.1");
+    vi.stubGlobal("fetch", async (input, options) => {
+        const url = new URL(input);
+        if (url.pathname === "/auth/v1/user") {
+            return new Response(
+                JSON.stringify(authenticatedUser),
+                { status: 200, headers: { "Content-Type": "application/json" } }
+            );
+        }
+        return aiFetch(input, options);
     });
 }
 
@@ -96,9 +131,9 @@ describe("final interview evaluation API", () => {
             { status: 200, headers: { "Content-Type": "application/json" } }
         ));
         vi.stubEnv("GEMINI_API_KEY", "mock-gemini-key");
-        vi.stubGlobal("fetch", mockFetch);
+        stubSupabaseAndAI(mockFetch);
 
-        const response = await requestJson(
+        const response = await requestAuthenticatedJson(
             "/api/interview-evaluation",
             "POST",
             {
@@ -131,9 +166,9 @@ describe("final interview evaluation API", () => {
             { status: 200, headers: { "Content-Type": "application/json" } }
         ));
         vi.stubEnv("GEMINI_API_KEY", "mock-gemini-key");
-        vi.stubGlobal("fetch", mockFetch);
+        stubSupabaseAndAI(mockFetch);
 
-        const response = await requestJson(
+        const response = await requestAuthenticatedJson(
             "/api/interview-chat",
             "POST",
             {
@@ -161,9 +196,9 @@ describe("final interview evaluation API", () => {
     it("rejects incomplete interviews before calling the AI provider", async () => {
         const mockFetch = vi.fn();
         vi.stubEnv("GEMINI_API_KEY", "mock-gemini-key");
-        vi.stubGlobal("fetch", mockFetch);
+        stubSupabaseAndAI(mockFetch);
 
-        const response = await requestJson(
+        const response = await requestAuthenticatedJson(
             "/api/interview-evaluation",
             "POST",
             {
@@ -192,9 +227,9 @@ describe("role-targeted practice questions", () => {
             { status: 200, headers: { "Content-Type": "application/json" } }
         ));
         vi.stubEnv("GEMINI_API_KEY", "mock-gemini-key");
-        vi.stubGlobal("fetch", mockFetch);
+        stubSupabaseAndAI(mockFetch);
 
-        const response = await requestJson("/api/ai-question", "POST", {
+        const response = await requestAuthenticatedJson("/api/ai-question", "POST", {
             category: "Technical",
             difficulty: "Intermediate",
             jobRole: "Backend Developer",
@@ -226,9 +261,9 @@ describe("career coach API", () => {
             { status: 200, headers: { "Content-Type": "application/json" } }
         ));
         vi.stubEnv("GEMINI_API_KEY", "mock-gemini-key");
-        vi.stubGlobal("fetch", mockFetch);
+        stubSupabaseAndAI(mockFetch);
 
-        const response = await requestJson("/api/chat-buddy", "POST", {
+        const response = await requestAuthenticatedJson("/api/chat-buddy", "POST", {
             message: "How can I structure a behavioral answer?",
             history: [],
             jobRole: "Backend Developer",
@@ -243,9 +278,9 @@ describe("career coach API", () => {
     it("reports a missing server AI key without calling the provider", async () => {
         const mockFetch = vi.fn();
         vi.stubEnv("GEMINI_API_KEY", "");
-        vi.stubGlobal("fetch", mockFetch);
+        stubSupabaseAndAI(mockFetch);
 
-        const response = await requestJson("/api/chat-buddy", "POST", {
+        const response = await requestAuthenticatedJson("/api/chat-buddy", "POST", {
             message: "Help me prepare.",
             history: [],
             jobRole: "Backend Developer",
@@ -273,9 +308,9 @@ describe("interview progression state machine", () => {
             { status: 200, headers: { "Content-Type": "application/json" } }
         ));
         vi.stubEnv("GEMINI_API_KEY", "mock-gemini-key");
-        vi.stubGlobal("fetch", mockFetch);
+        stubSupabaseAndAI(mockFetch);
 
-        const response = await requestJson("/api/interview-chat", "POST", {
+        const response = await requestAuthenticatedJson("/api/interview-chat", "POST", {
             action: "answer",
             category: "Technical",
             jobRole: "Backend Developer",
@@ -306,9 +341,9 @@ describe("interview progression state machine", () => {
             { status: 200, headers: { "Content-Type": "application/json" } }
         ));
         vi.stubEnv("GEMINI_API_KEY", "mock-gemini-key");
-        vi.stubGlobal("fetch", mockFetch);
+        stubSupabaseAndAI(mockFetch);
 
-        const response = await requestJson("/api/interview-chat", "POST", {
+        const response = await requestAuthenticatedJson("/api/interview-chat", "POST", {
             action: "answer",
             category: "Technical",
             jobRole: "Backend Developer",
@@ -326,9 +361,9 @@ describe("interview progression state machine", () => {
     it("rejects a client that jumps ahead of its conversation history", async () => {
         const mockFetch = vi.fn();
         vi.stubEnv("GEMINI_API_KEY", "mock-gemini-key");
-        vi.stubGlobal("fetch", mockFetch);
+        stubSupabaseAndAI(mockFetch);
 
-        const response = await requestJson("/api/interview-chat", "POST", {
+        const response = await requestAuthenticatedJson("/api/interview-chat", "POST", {
             action: "answer",
             category: "Technical",
             jobRole: "Backend Developer",
@@ -360,9 +395,9 @@ describe("interview progression state machine", () => {
             { status: 200, headers: { "Content-Type": "application/json" } }
         ));
         vi.stubEnv("GEMINI_API_KEY", "mock-gemini-key");
-        vi.stubGlobal("fetch", mockFetch);
+        stubSupabaseAndAI(mockFetch);
 
-        const response = await requestJson("/api/interview-chat", "POST", {
+        const response = await requestAuthenticatedJson("/api/interview-chat", "POST", {
             action: "answer",
             category: "Technical",
             jobRole: "Backend Developer",
@@ -381,11 +416,142 @@ describe("interview progression state machine", () => {
 });
 
 describe("transcription readiness", () => {
-    it("returns a retryable response while the Whisper worker is unavailable", async () => {
+    it("requires a verified account before accepting audio uploads", async () => {
+        vi.stubEnv("SUPABASE_URL", "https://supabase.example.test");
+        vi.stubEnv("SUPABASE_PUBLISHABLE_KEY", "mock-publishable-key");
+
         const response = await requestJson("/api/transcribe", "POST");
 
-        expect(response.status).toBe(503);
-        expect(response.body.error).toContain("temporarily unavailable");
+        expect(response.status).toBe(401);
+        expect(response.body.error).toContain("Sign in");
+    });
+});
+
+describe("Supabase authentication", () => {
+    it("creates an account without exposing provider tokens to browser JavaScript", async () => {
+        const providerFetch = vi.fn().mockResolvedValue(new Response(
+            JSON.stringify({
+                user: {
+                    id: authenticatedUser.id,
+                    email: authenticatedUser.email,
+                    user_metadata: { full_name: "Test Candidate" }
+                },
+                session: null
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+        ));
+        vi.stubEnv("SUPABASE_URL", "https://supabase.example.test");
+        vi.stubEnv("SUPABASE_PUBLISHABLE_KEY", "mock-publishable-key");
+        vi.stubEnv("SITE_URL", "http://127.0.0.1");
+        vi.stubGlobal("fetch", providerFetch);
+
+        const response = await requestJson("/api/auth/signup", "POST", {
+            fullName: "Test Candidate",
+            email: "Candidate@Example.test",
+            password: "example-secure-password"
+        });
+
+        expect(response.status).toBe(202);
+        expect(response.body.requiresEmailVerification).toBe(true);
+        expect(response.body).not.toHaveProperty("access_token");
+        expect(response.body).not.toHaveProperty("refresh_token");
+        expect(providerFetch).toHaveBeenCalledOnce();
+        const signup = JSON.parse(providerFetch.mock.calls[0][1].body);
+        expect(signup.email).toBe("candidate@example.test");
+        expect(signup.data.full_name).toBe("Test Candidate");
+    });
+
+    it("sets HttpOnly session cookies and returns no bearer tokens on sign-in", async () => {
+        const providerFetch = vi.fn().mockResolvedValue(new Response(
+            JSON.stringify({
+                access_token: "mock-access-token",
+                refresh_token: "mock-refresh-token",
+                expires_in: 3600,
+                user: authenticatedUser
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+        ));
+        vi.stubEnv("SUPABASE_URL", "https://supabase.example.test");
+        vi.stubEnv("SUPABASE_PUBLISHABLE_KEY", "mock-publishable-key");
+        vi.stubEnv("SITE_URL", "http://127.0.0.1");
+        vi.stubGlobal("fetch", providerFetch);
+
+        const response = await requestJson("/api/auth/login", "POST", {
+            email: authenticatedUser.email,
+            password: "example-secure-password"
+        });
+
+        expect(response.status).toBe(200);
+        expect(response.body.user.id).toBe(authenticatedUser.id);
+        expect(response.body).not.toHaveProperty("access_token");
+        expect(response.body).not.toHaveProperty("refresh_token");
+        expect(response.headers["set-cookie"].join(";"))
+            .toContain("HttpOnly");
+        expect(response.headers["set-cookie"].join(";"))
+            .toContain("SameSite=Lax");
+    });
+
+    it("rejects private API requests without a verified session", async () => {
+        const providerFetch = vi.fn();
+        vi.stubEnv("SUPABASE_URL", "https://supabase.example.test");
+        vi.stubEnv("SUPABASE_PUBLISHABLE_KEY", "mock-publishable-key");
+        vi.stubGlobal("fetch", providerFetch);
+
+        const response = await requestJson("/api/chat-buddy", "POST", {
+            message: "Help me prepare.",
+            history: [],
+            jobRole: "Backend Developer",
+            experienceLevel: "Intermediate",
+            userId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+        });
+
+        expect(response.status).toBe(401);
+        expect(providerFetch).not.toHaveBeenCalled();
+    });
+
+    it("derives the owner of cloud data from the verified account", async () => {
+        const postgrestFetch = vi.fn().mockResolvedValue(new Response(
+            JSON.stringify([{ id: "11111111-1111-4111-8111-111111111111" }]),
+            { status: 201, headers: { "Content-Type": "application/json" } }
+        ));
+        stubSupabaseAndAI(postgrestFetch);
+
+        const answers = Array.from({ length: 5 }, (_, index) => ({
+            question: `Question ${index + 1}`,
+            answer: `Answer ${index + 1}`,
+            evaluation: "Clear structure.",
+            score: 8
+        }));
+        const response = await requestAuthenticatedJson(
+            "/api/data/sessions/sync",
+            "POST",
+            {
+                sessions: [{
+                    id: "11111111-1111-4111-8111-111111111111",
+                    user_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+                    type: "practice",
+                    category: "Technical",
+                    jobRole: "Backend Developer",
+                    experienceLevel: "Intermediate",
+                    completedAt: "2026-12-24T00:00:00.000Z",
+                    durationSeconds: 120,
+                    answers,
+                    score: 8,
+                    evaluation: "A complete evaluation."
+                }]
+            }
+        );
+
+        expect(response.status).toBe(200);
+        expect(response.body.imported).toBe(1);
+        expect(postgrestFetch).toHaveBeenCalledOnce();
+        const [url, options] = postgrestFetch.mock.calls[0];
+        expect(new URL(url).pathname).toBe("/rest/v1/interview_sessions");
+        expect(options.headers.Authorization).toBe(
+            "Bearer mock-access-token"
+        );
+        expect(JSON.parse(options.body)[0].user_id)
+            .toBe(authenticatedUser.id);
     });
 });
 

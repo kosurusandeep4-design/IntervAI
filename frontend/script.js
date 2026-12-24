@@ -11,7 +11,7 @@
 
 const startButtons = document.querySelectorAll(".start-btn");
 
-const interviewButton = document.querySelector(".interview-btn");
+const interviewButtons = document.querySelectorAll(".interview-btn");
 const getStartedButton = document.querySelector(".login-btn");
 const categoryCards = document.querySelectorAll(".category-card");
 const categoriesContainer = document.querySelector(".categories");
@@ -69,6 +69,7 @@ let interviewSessionStartedAt = null;
 let activeSessionMode = null;
 let activeDraftAnswer = "";
 let onboardingComplete = false;
+let interviewClockTimer = null;
 
 const totalQuestions = 10;
 const MAX_FOLLOW_UPS = 2;
@@ -115,6 +116,8 @@ let activeTranscriptionController = null;
 let activeSessionId = 0;
 let activeSessionController = new AbortController();
 let interviewSubmissionInProgress = false;
+let workspaceSetupReady = false;
+let sessionRecoveryOffered = false;
 
 function beginNewSession() {
     if (activeSessionMode) {
@@ -129,6 +132,10 @@ function beginNewSession() {
     }
 
     activeSessionController.abort();
+    if (interviewClockTimer) {
+        clearInterval(interviewClockTimer);
+        interviewClockTimer = null;
+    }
     activeSessionController = new AbortController();
     activeSessionId += 1;
     evaluationInProgress = false;
@@ -549,15 +556,17 @@ function readActiveSession() {
 
 function updateCategorySelection() {
     categoryCards.forEach(card => {
-        const heading = card.querySelector("h3");
-        const selected = heading && (
-            (selectedCategory === "HR" && heading.textContent.includes("HR")) ||
-            (selectedCategory === "Technical" && heading.textContent.includes("Technical")) ||
-            (selectedCategory === "Java" && heading.textContent.includes("Java"))
-        );
+        const category = card.dataset.category || "";
+        const heading = card.querySelector("h3, strong");
+        const text = heading ? heading.textContent : "";
+        const selected = category
+            ? category === selectedCategory
+            : (selectedCategory === "HR" && text.includes("HR")) ||
+                (selectedCategory === "Technical" && text.includes("Technical")) ||
+                (selectedCategory === "Java" && text.includes("Java"));
 
         card.setAttribute("aria-pressed", String(Boolean(selected)));
-        card.style.borderColor = selected ? "#8b5cf6" : "#273453";
+        card.style.borderColor = selected ? "#6558d3" : "#e6e9f1";
     });
 }
 
@@ -670,6 +679,11 @@ function resumeStoredSession(active) {
     if (experienceSelect) experienceSelect.value = selectedExperienceLevel;
 
     if (active.mode === "practice") {
+        const stage = document.getElementById("practice-stage");
+        const placeholder = stage?.querySelector(".stage-placeholder");
+        if (placeholder) placeholder.hidden = true;
+        if (stage && questionBox.parentElement !== stage) stage.appendChild(questionBox);
+        if (window.intervaiShowScreen) window.intervaiShowScreen("practice");
         practiceSessionId = active.id;
         practiceSessionStartedAt = active.startedAt;
         practiceQuestionNumber = active.questionNumber;
@@ -799,8 +813,11 @@ function saveCompletedSession(session) {
         .slice(0, MAX_SAVED_SESSIONS);
 
     storedSessions = nextSessions;
-    persistStoredSessions(storedSessions);
+    const locallySaved = persistStoredSessions(storedSessions);
     renderLocalActivity();
+    window.dispatchEvent(new CustomEvent("intervai:session-completed", {
+        detail: { session, locallySaved }
+    }));
     return true;
 }
 
@@ -1063,8 +1080,21 @@ function renderLocalActivity() {
     if (!activityList) return;
 
     if (activityMeta) {
-        activityMeta.textContent =
-            "Saved only in this browser; clearing browser data may remove it.";
+        const accountUser = window.intervaiAuth &&
+            window.intervaiAuth.getUser();
+        const accountSessions = window.intervaiRemoteSessions;
+        if (accountUser && Array.isArray(accountSessions)) {
+            const remoteIds = new Set(accountSessions.map(item => item.id));
+            const browserOnlyCount = storedSessions.filter(
+                item => !remoteIds.has(item.id)
+            ).length;
+            activityMeta.textContent = browserOnlyCount
+                ? `${accountSessions.length} account reports · ${browserOnlyCount} browser-only reports`
+                : `${accountSessions.length} reports linked to your account`;
+        } else {
+            activityMeta.textContent =
+                "Browser-local records remain until you choose to clear them.";
+        }
     }
 
     let status = document.getElementById("intervai-storage-status");
@@ -1144,7 +1174,7 @@ function renderLocalActivity() {
 
 function clearLocalData() {
     if (!window.confirm(
-        "Clear saved activity, preferences, drafts, and chat from this browser? This cannot be undone. An active session will not be ended."
+        "Clear saved activity, preferences, drafts, and chat from this browser? This cannot be undone. An active session will continue in this tab, but its saved recovery draft will be removed."
     )) {
         return;
     }
@@ -1165,7 +1195,9 @@ function clearLocalData() {
         }
     }
 
-    storedSessions = [];
+    storedSessions = window.intervaiRemoteSessions
+        ? window.intervaiRemoteSessions.slice(0, MAX_SAVED_SESSIONS)
+        : [];
     storedChat = [];
     storageDataCorrupt = false;
     chatDataCorrupt = false;
@@ -1228,8 +1260,11 @@ function mountChatBuddy() {
         </div>
     `;
 
+    const chatMount = document.getElementById("chat-screen-mount");
     const featureSection = document.getElementById("features");
-    if (featureSection && featureSection.parentElement) {
+    if (chatMount) {
+        chatMount.appendChild(section);
+    } else if (featureSection && featureSection.parentElement) {
         featureSection.insertAdjacentElement("afterend", section);
     } else {
         document.querySelector("main")?.appendChild(section);
@@ -1428,8 +1463,52 @@ function finishWorkspaceSetup() {
     createInterviewSettings();
     updateCategorySelection();
     renderLocalActivity();
+    workspaceSetupReady = true;
+    if (window.intervaiAccountReady &&
+        window.intervaiAuth && window.intervaiAuth.getUser()) {
+        initializeAuthenticatedWorkspace();
+    }
+}
+
+function initializeAuthenticatedWorkspace() {
+    if (!workspaceSetupReady || sessionRecoveryOffered ||
+        !window.intervaiAuth || !window.intervaiAuth.getUser()) {
+        return;
+    }
+    sessionRecoveryOffered = true;
     offerSessionRecovery();
 }
+
+window.addEventListener("intervai:account-ready", initializeAuthenticatedWorkspace);
+window.addEventListener("intervai:sessions-loaded", event => {
+    const accountSessions = event.detail && event.detail.sessions;
+    if (!Array.isArray(accountSessions)) return;
+    const unique = new Map(accountSessions.map(session => [session.id, session]));
+    storedSessions = [...unique.values()].slice(0, MAX_SAVED_SESSIONS);
+    renderLocalActivity();
+});
+window.addEventListener("intervai:preferences-loaded", event => {
+    const prefs = event.detail || {};
+    if (["", "HR", "Technical", "Java"].includes(prefs.category)) {
+        selectedCategory = prefs.category;
+    }
+    if (availableJobRoles.includes(prefs.jobRole)) {
+        selectedJobRole = prefs.jobRole;
+    }
+    if (availableExperienceLevels.includes(prefs.experienceLevel)) {
+        selectedExperienceLevel = prefs.experienceLevel;
+    }
+    const roleSelect = document.getElementById("job-role");
+    const experienceSelect = document.getElementById("experience-level");
+    if (roleSelect && availableJobRoles.includes(selectedJobRole)) {
+        roleSelect.value = selectedJobRole;
+    }
+    if (experienceSelect &&
+        availableExperienceLevels.includes(selectedExperienceLevel)) {
+        experienceSelect.value = selectedExperienceLevel;
+    }
+    updateCategorySelection();
+});
 
 
 // ==========================================
@@ -1626,6 +1705,18 @@ function stopRecordingTimer() {
 
     recordingStartedAt = null;
 
+}
+
+function updateInterviewClock() {
+    const timer = document.getElementById("interview-timer");
+    if (!timer || !interviewSessionStartedAt) return;
+    const seconds = Math.max(
+        0,
+        Math.floor((Date.now() - interviewSessionStartedAt) / 1000)
+    );
+    timer.textContent =
+        `${String(Math.floor(seconds / 60)).padStart(2, "0")}:` +
+        `${String(seconds % 60).padStart(2, "0")}`;
 }
 
 
@@ -2153,7 +2244,10 @@ questionBox.style.cssText = `
 
 `;
 
-if (categoriesContainer) {
+const practiceStage = document.getElementById("practice-stage");
+if (practiceStage) {
+    practiceStage.appendChild(questionBox);
+} else if (categoriesContainer) {
     categoriesContainer.appendChild(questionBox);
 }
 
@@ -2170,20 +2264,22 @@ categoryCards.forEach((card) => {
         if (sessionId === null) return;
 
         categoryCards.forEach((item) => {
-            item.style.borderColor = "#273453";
+            item.style.borderColor = "#e6e9f1";
             item.setAttribute("aria-pressed", "false");
         });
 
-        card.style.borderColor = "#8b5cf6";
+        card.style.borderColor = "#6558d3";
 
-        const categoryText =
-            card.querySelector("h3").textContent;
+        const categoryText = card.dataset.category ||
+            card.querySelector("h3, strong")?.textContent ||
+            "";
 
-        if (categoryText.includes("HR")) {
+        if (categoryText === "HR" || categoryText.includes("HR")) {
             selectedCategory = "HR";
-        } else if (categoryText.includes("Technical")) {
+        } else if (categoryText === "Technical" ||
+            categoryText.includes("Technical")) {
             selectedCategory = "Technical";
-        } else if (categoryText.includes("Java")) {
+        } else if (categoryText === "Java" || categoryText.includes("Java")) {
             selectedCategory = "Java";
         }
 
@@ -2260,6 +2356,13 @@ startButtons.forEach((button) => {
 
         practiceModeActive = true;
 
+        const stage = document.getElementById("practice-stage");
+        const placeholder = stage?.querySelector(".stage-placeholder");
+        if (placeholder) placeholder.hidden = true;
+        if (stage && questionBox.parentElement !== stage) {
+            stage.appendChild(questionBox);
+        }
+        if (window.intervaiShowScreen) window.intervaiShowScreen("practice");
         generatePracticeQuestion(sessionId);
 
         questionBox.scrollIntoView({
@@ -2401,6 +2504,14 @@ async function generatePracticeQuestion(sessionId = activeSessionId) {
 function displayPracticeQuestion() {
 
     stopMicrophone();
+    questionBox.style.display = "block";
+    const stage = document.getElementById("practice-stage");
+    if (stage && questionBox.parentElement !== stage) {
+        stage.appendChild(questionBox);
+    }
+    const placeholder = stage?.querySelector(".stage-placeholder");
+    if (placeholder) placeholder.hidden = true;
+    if (window.intervaiShowScreen) window.intervaiShowScreen("practice");
 
     const sourceLabel =
         practiceQuestionSource === "question-bank"
@@ -3154,9 +3265,9 @@ function displayPracticeReport() {
 // REALISTIC AI INTERVIEW MODE
 // ==========================================
 
-if (interviewButton) {
+if (interviewButtons.length) {
 
-    interviewButton.addEventListener("click", async () => {
+    interviewButtons.forEach(interviewButton => interviewButton.addEventListener("click", async () => {
 
         if (!selectedCategory) {
 
@@ -3201,8 +3312,19 @@ if (interviewButton) {
         interviewFinished = false;
         interviewSessionId = createRecordId();
         interviewSessionStartedAt = Date.now();
+        if (interviewClockTimer) clearInterval(interviewClockTimer);
+        interviewClockTimer = setInterval(updateInterviewClock, 1000);
+        updateInterviewClock();
         activeSessionMode = "interview";
         activeDraftAnswer = "";
+
+        const stage = document.getElementById("interview-stage");
+        const placeholder = stage?.querySelector(".stage-placeholder");
+        if (placeholder) placeholder.hidden = true;
+        if (stage && questionBox.parentElement !== stage) {
+            stage.appendChild(questionBox);
+        }
+        if (window.intervaiShowScreen) window.intervaiShowScreen("interview");
 
         // RESET FOLLOW-UP COUNTER FOR NEW INTERVIEW
         currentFollowUpCount = 0;
@@ -3227,7 +3349,7 @@ if (interviewButton) {
 
         await startAIInterview(sessionId);
 
-    });
+    }));
 
 }
 
@@ -3335,6 +3457,25 @@ async function startAIInterview(sessionId = activeSessionId) {
 function displayInterviewerMessage(message) {
 
     stopMicrophone();
+    questionBox.style.display = "block";
+    const stage = document.getElementById("interview-stage");
+    if (stage && questionBox.parentElement !== stage) {
+        stage.appendChild(questionBox);
+    }
+    if (window.intervaiShowScreen) window.intervaiShowScreen("interview");
+    if (!interviewFinished && interviewSessionStartedAt && !interviewClockTimer) {
+        interviewClockTimer = setInterval(updateInterviewClock, 1000);
+    }
+    const progress = document.getElementById("interview-progress");
+    if (progress) {
+        progress.textContent = interviewFinished
+            ? "Interview complete"
+            : `Main question ${Math.min(currentQuestion, totalQuestions)} of ${totalQuestions}`;
+    }
+    if (interviewFinished && interviewClockTimer) {
+        clearInterval(interviewClockTimer);
+        interviewClockTimer = null;
+    }
 
     questionBox.innerHTML = `
 
@@ -3475,7 +3616,7 @@ function displayInterviewerMessage(message) {
 
         document.getElementById("restart-interview")
             .addEventListener("click", () => {
-                interviewButton.click();
+                interviewButtons[0]?.click();
             });
 
     } else {
