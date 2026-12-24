@@ -9,6 +9,13 @@
 // GET HTML ELEMENTS
 // ==========================================
 
+function accountRequestHeaders(json = true) {
+    return {
+        ...(json ? { "Content-Type": "application/json" } : {}),
+        "X-IntervAI-Account": window.intervaiAuth?.getUser()?.id || ""
+    };
+}
+
 const startButtons = document.querySelectorAll(".start-btn");
 
 const interviewButtons = document.querySelectorAll(".interview-btn");
@@ -78,7 +85,6 @@ const SESSION_HISTORY_KEY = "intervai.sessions.v1";
 const PREFERENCES_KEY = "intervai.preferences.v1";
 const CHAT_HISTORY_KEY = "intervai.chat.v1";
 const ACTIVE_SESSION_KEY = "intervai.active-session.v1";
-const MAX_SAVED_SESSIONS = 50;
 
 let storedSessions = [];
 let storedChat = [];
@@ -153,7 +159,7 @@ function isCurrentSession(sessionId) {
 
 function getLocalStorage() {
     try {
-        return window.localStorage;
+        return window.intervaiStorage;
     } catch (error) {
         storageStatusMessage =
             "Browser storage is unavailable. Activity will not persist after this page closes.";
@@ -166,7 +172,12 @@ function createRecordId() {
         return window.crypto.randomUUID();
     }
 
-    return `session-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const bytes = new Uint8Array(16);
+    window.crypto.getRandomValues(bytes);
+    bytes[6] = (bytes[6] & 15) | 64;
+    bytes[8] = (bytes[8] & 63) | 128;
+    const hex = [...bytes].map(value => value.toString(16).padStart(2, "0")).join("");
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
 function isValidSavedAnswer(answer) {
@@ -231,7 +242,6 @@ function readStoredSessions() {
             !parsed ||
             parsed.version !== LOCAL_DATA_VERSION ||
             !Array.isArray(parsed.sessions) ||
-            parsed.sessions.length > MAX_SAVED_SESSIONS ||
             !parsed.sessions.every(isValidSavedSession)
         ) {
             storageDataCorrupt = true;
@@ -268,7 +278,6 @@ function readStoredChat() {
             !parsed ||
             parsed.version !== LOCAL_DATA_VERSION ||
             !Array.isArray(parsed.messages) ||
-            parsed.messages.length > 100 ||
             parsed.messages.some(message =>
                 !message ||
                 !["user", "assistant"].includes(message.role) ||
@@ -303,7 +312,7 @@ function persistStoredChat() {
     try {
         storage.setItem(CHAT_HISTORY_KEY, JSON.stringify({
             version: LOCAL_DATA_VERSION,
-            messages: storedChat.slice(-100)
+            messages: storedChat
         }));
         return true;
     } catch (error) {
@@ -584,7 +593,7 @@ function showOnboarding() {
         <h2 id="intervai-onboarding-title">Welcome to <span class="onboarding-brand-accent">IntervAI</span></h2>
         <p><strong class="onboarding-mode-label onboarding-practice-label">Practice Mode</strong> gives feedback after each answer. <strong class="onboarding-mode-label onboarding-interview-label">Interview Mode</strong> is a ten-question mock interview with feedback only after it ends.</p>
         <p>You can type or record answers. Audio is sent to this app's server for Whisper transcription; interview answers and career coach messages are sent to Gemini when you request AI responses or evaluation.</p>
-        <p>Completed activity and preferences stay in this browser only. Browser data can be cleared; it is not synchronized to other devices.</p>
+        <p>Completed reports and preferences sync to your account when available. Drafts and chat stay in this browser.</p>
         <label for="onboarding-category">Interview track</label>
         <select id="onboarding-category">
             <option value="HR">HR</option>
@@ -809,11 +818,11 @@ function saveCompletedSession(session) {
         return true;
     }
 
-    const nextSessions = [session, ...storedSessions]
-        .slice(0, MAX_SAVED_SESSIONS);
+    const nextSessions = [session, ...storedSessions];
 
     storedSessions = nextSessions;
-    const locallySaved = persistStoredSessions(storedSessions);
+    const localHistory = readStoredSessions();
+    const locallySaved = persistStoredSessions([session, ...localHistory.filter(item => item.id !== session.id)]);
     renderLocalActivity();
     window.dispatchEvent(new CustomEvent("intervai:session-completed", {
         detail: { session, locallySaved }
@@ -956,7 +965,7 @@ function openSessionReport(session) {
 }
 
 function renderLocalInsights() {
-    const activityCard = document.querySelector(".activity-card");
+    const activityCard = document.getElementById("intervai-analytics-content");
     if (!activityCard) return;
 
     let insights = document.getElementById("intervai-local-insights");
@@ -983,11 +992,6 @@ function renderLocalInsights() {
         (sum, item) => sum + item.answers.length,
         0
     );
-    const experiencePoints = storedSessions.reduce(
-        (sum, item) => sum + item.answers.length * 10 +
-            (item.type === "interview" ? 25 : 0),
-        0
-    );
     const completedDays = new Set(storedSessions.map(session =>
         new Date(session.completedAt).toDateString()
     ));
@@ -1004,20 +1008,6 @@ function renderLocalInsights() {
     while (completedDays.has(streakDay.toDateString())) {
         streak += 1;
         streakDay.setDate(streakDay.getDate() - 1);
-    }
-    const earnedAchievements = [];
-
-    if (storedSessions.length >= 1) {
-        earnedAchievements.push("First completed session");
-    }
-    if (storedSessions.some(item => item.type === "practice")) {
-        earnedAchievements.push("Five-question practice completed");
-    }
-    if (storedSessions.length >= 3) {
-        earnedAchievements.push("Three sessions completed");
-    }
-    if (scoredSessions.length >= 3 && averageScore >= 8) {
-        earnedAchievements.push("Average score above 8 across three sessions");
     }
     const trackAverages = new Map();
     scoredSessions.forEach(session => {
@@ -1045,7 +1035,7 @@ function renderLocalInsights() {
             <option value="7" ${rangeDays === 7 ? "selected" : ""}>Last 7 days</option>
             <option value="30" ${rangeDays === 30 ? "selected" : ""}>Last 30 days</option>
         </select>
-        <p>${storedSessions.length} completed sessions · ${completedAnswers} reviewed answers · ${experiencePoints} XP</p>
+        <p>${storedSessions.length} completed sessions · ${completedAnswers} reviewed answers</p>
         <p>Daily goal: ${todaySessions ? "1 / 1 session completed today" : "0 / 1 sessions today"} · Current streak: ${streak} ${streak === 1 ? "day" : "days"}</p>
         <p>${averageScore === null
             ? `No scored sessions in the last ${rangeDays} days. Complete an evaluated session to see a trend.`
@@ -1058,9 +1048,6 @@ function renderLocalInsights() {
         <p>${trackBreakdown.length
             ? trackBreakdown.map(escapeHTML).join(" · ")
             : "More completed evaluations are needed for a category breakdown."}</p>
-        <p>${earnedAchievements.length
-            ? `Achievements earned: ${earnedAchievements.map(escapeHTML).join(" · ")}`
-            : "Complete a session to earn your first progress milestone."}</p>
     `;
 
     if (!insights.dataset.analyticsBound) {
@@ -1072,6 +1059,8 @@ function renderLocalInsights() {
         insights.dataset.analyticsBound = "true";
     }
 }
+
+window.intervaiRenderInsights = renderLocalInsights;
 
 function renderLocalActivity() {
     const activityList = document.getElementById("recent-activity-list");
@@ -1133,7 +1122,7 @@ function renderLocalActivity() {
             </div>
         `;
     } else {
-        activityList.innerHTML = storedSessions.slice(0, 10).map(session => `
+        activityList.innerHTML = storedSessions.map(session => `
             <article class="activity-row" style="display:flex;justify-content:space-between;align-items:center;gap:16px;padding:14px 0;border-bottom:1px solid #e8ebf3;">
                 <div>
                     <strong>${session.type === "practice" ? "Practice Mode" : "Interview Mode"} · ${escapeHTML(session.category)}</strong>
@@ -1196,7 +1185,7 @@ function clearLocalData() {
     }
 
     storedSessions = window.intervaiRemoteSessions
-        ? window.intervaiRemoteSessions.slice(0, MAX_SAVED_SESSIONS)
+        ? window.intervaiRemoteSessions.slice()
         : [];
     storedChat = [];
     storageDataCorrupt = false;
@@ -1219,7 +1208,7 @@ function renderChatMessages() {
         return;
     }
 
-    messageList.innerHTML = storedChat.slice(-40).map(message => `
+    messageList.innerHTML = storedChat.map(message => `
         <article style="margin:10px 0;padding:12px 14px;border-radius:12px;max-width:90%;${message.role === "user" ? "margin-left:auto;background:#eef0ff;" : "background:#f6f7fc;"}">
             <strong>${message.role === "user" ? "You" : "AI Career Coach"}</strong>
             <p style="white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0 0;">${escapeHTML(message.content)}</p>
@@ -1300,7 +1289,7 @@ function mountChatBuddy() {
         try {
             const response = await fetch("/api/chat-buddy", {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
+                headers: accountRequestHeaders(),
                 signal: chatAbortController.signal,
                 body: JSON.stringify({
                     message,
@@ -1339,7 +1328,7 @@ function mountChatBuddy() {
                 ...storedChat,
                 { role: "user", content: message, createdAt },
                 { role: "assistant", content: data.reply.trim(), createdAt }
-            ].slice(-100);
+            ];
             persistStoredChat();
             input.value = "";
             renderChatMessages();
@@ -1359,6 +1348,20 @@ function mountChatBuddy() {
             }
         }
     }
+
+    function resetChatView() {
+        chatOperationId += 1;
+        chatAbortController?.abort();
+        chatAbortController = null;
+        sending = false;
+        sendButton.disabled = false;
+        input.value = "";
+        storedChat = [];
+        status.textContent = "";
+        renderChatMessages();
+    }
+    window.addEventListener("intervai:signed-out", resetChatView);
+    window.addEventListener("intervai:local-data-cleared", resetChatView);
 
     sendButton.addEventListener("click", () => sendChatMessage());
     input.addEventListener("keydown", event => {
@@ -1479,16 +1482,78 @@ function initializeAuthenticatedWorkspace() {
     offerSessionRecovery();
 }
 
+window.addEventListener("intervai:authenticated", () => {
+    storageDataCorrupt = false;
+    chatDataCorrupt = false;
+    preferencesDataCorrupt = false;
+    storageStatusMessage = "";
+    storedSessions = readStoredSessions();
+    storedChat = readStoredChat();
+    loadPreferences();
+    renderChatMessages();
+});
+window.addEventListener("intervai:signed-out", () => {
+    activeSessionController.abort();
+    activeSessionId += 1;
+    cancelMicrophone();
+    stopSpeaking();
+    if (interviewClockTimer) clearInterval(interviewClockTimer);
+    interviewClockTimer = null;
+    activeSessionMode = null;
+    activeDraftAnswer = "";
+    interviewHistory = [];
+    practiceAnswers = [];
+    practiceEvaluations = [];
+    practiceScores = [];
+    storedSessions = [];
+    storedChat = [];
+    selectedCategory = "";
+    selectedJobRole = "Java Developer";
+    selectedExperienceLevel = "Fresher";
+    onboardingComplete = false;
+    for (const id of ["intervai-onboarding", "intervai-session-recovery"]) {
+        const dialog = document.getElementById(id);
+        if (dialog?.open) dialog.close();
+        dialog?.remove();
+    }
+    const reportDialog = document.getElementById("intervai-session-report-dialog");
+    if (reportDialog?.open) reportDialog.close();
+    reportDialog?.remove();
+    questionBox.replaceChildren();
+    questionBox.style.display = "none";
+    const chatInput = document.getElementById("intervai-chat-input");
+    if (chatInput) chatInput.value = "";
+    sessionRecoveryOffered = false;
+    renderChatMessages();
+});
+window.addEventListener("intervai:local-data-cleared", () => {
+    activeSessionController.abort();
+    activeSessionId += 1;
+    cancelMicrophone();
+    stopSpeaking();
+    if (interviewClockTimer) clearInterval(interviewClockTimer);
+    interviewClockTimer = null;
+    activeSessionMode = null;
+    activeDraftAnswer = "";
+    interviewHistory = [];
+    practiceAnswers = [];
+    practiceEvaluations = [];
+    practiceScores = [];
+    questionBox.replaceChildren();
+    questionBox.style.display = "none";
+    document.querySelectorAll(".stage-placeholder").forEach(element => { element.hidden = false; });
+});
 window.addEventListener("intervai:account-ready", initializeAuthenticatedWorkspace);
 window.addEventListener("intervai:sessions-loaded", event => {
     const accountSessions = event.detail && event.detail.sessions;
     if (!Array.isArray(accountSessions)) return;
     const unique = new Map(accountSessions.map(session => [session.id, session]));
-    storedSessions = [...unique.values()].slice(0, MAX_SAVED_SESSIONS);
+    storedSessions = [...unique.values()];
     renderLocalActivity();
 });
 window.addEventListener("intervai:preferences-loaded", event => {
     const prefs = event.detail || {};
+    if (prefs.category) onboardingComplete = true;
     if (["", "HR", "Technical", "Java"].includes(prefs.category)) {
         selectedCategory = prefs.category;
     }
@@ -1984,6 +2049,7 @@ async function startMicrophone(inputId, buttonId, statusId, cancelButtonId) {
                 const response = await fetch("/api/transcribe", {
                     method: "POST",
                     body: formData,
+                    headers: accountRequestHeaders(false),
                     signal: transcriptionController.signal
                 });
 
@@ -2406,9 +2472,7 @@ async function generatePracticeQuestion(sessionId = activeSessionId) {
 
             method: "POST",
 
-            headers: {
-                "Content-Type": "application/json"
-            },
+            headers: accountRequestHeaders(),
 
             signal: requestSignal,
 
@@ -2756,9 +2820,7 @@ async function evaluatePracticeAnswer() {
 
             method: "POST",
 
-            headers: {
-                "Content-Type": "application/json"
-            },
+            headers: accountRequestHeaders(),
 
             signal: requestSignal,
 
@@ -3369,9 +3431,7 @@ async function startAIInterview(sessionId = activeSessionId) {
 
             method: "POST",
 
-            headers: {
-                "Content-Type": "application/json"
-            },
+            headers: accountRequestHeaders(),
 
             signal: requestSignal,
 
@@ -3675,9 +3735,7 @@ async function evaluateCompletedInterview(sessionId = activeSessionId) {
 
             method: "POST",
 
-            headers: {
-                "Content-Type": "application/json"
-            },
+            headers: accountRequestHeaders(),
 
             signal: activeSessionController.signal,
 
@@ -3834,9 +3892,7 @@ async function submitInterviewAnswer() {
 
             method: "POST",
 
-            headers: {
-                "Content-Type": "application/json"
-            },
+            headers: accountRequestHeaders(),
 
             signal: requestSignal,
 

@@ -17,7 +17,8 @@ require("dotenv").config();
 const {
     authenticate,
     mountAuthRoutes,
-    requireSameOrigin
+    requireSameOrigin,
+    requireAccountMatch
 } = require("./auth");
 
 const askAI = require("./ai");
@@ -37,6 +38,14 @@ app.use(cors({
         callback(null, !origin || allowedOrigins.has(origin));
     }
 }));
+app.use((_req, res, next) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+    res.setHeader("X-Frame-Options", "DENY");
+    res.setHeader("Permissions-Policy", "microphone=(self), camera=(), geolocation=()");
+    res.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'");
+    next();
+});
 app.use(express.json({ limit: "6mb" }));
 
 mountAuthRoutes(app);
@@ -444,6 +453,7 @@ app.post(
 
     requireSameOrigin,
     authenticate,
+    requireAccountMatch,
     limitTranscriptionRequests,
     reserveTranscriptionSlot,
 
@@ -715,7 +725,8 @@ app.get("/api/question", (req, res) => {
 
     const category = req.query.category || "HR";
 
-    const categoryQuestions = questions[category];
+    const categoryQuestions = typeof category === "string" && Object.hasOwn(questions, category)
+        ? questions[category] : null;
 
     if (!categoryQuestions) {
         return res.status(400).json({
@@ -739,7 +750,7 @@ app.get("/api/question", (req, res) => {
 // WITH AUTOMATIC QUESTION BANK FALLBACK
 // ==========================================
 
-app.post("/api/ai-question", authenticate, limitAIRequests, async (req, res) => {
+app.post("/api/ai-question", requireSameOrigin, authenticate, requireAccountMatch, limitAIRequests, async (req, res) => {
 
     const startTime = Date.now();
     const abortController = new AbortController();
@@ -899,6 +910,7 @@ Rules:
         if (
             typeof question !== "string" ||
             !question.trim() ||
+            question.length > 500 ||
             isSimilarQuestion(question, validPreviousQuestions)
         ) {
 
@@ -1048,7 +1060,7 @@ and useful. Treat this as practice guidance, not an objective measure of ability
 // EVALUATE PRACTICE ANSWER - NORMAL
 // ==========================================
 
-app.post("/api/evaluate", authenticate, limitAIRequests, async (req, res) => {
+app.post("/api/evaluate", requireSameOrigin, authenticate, requireAccountMatch, limitAIRequests, async (req, res) => {
 
     const startTime = Date.now();
     const abortController = new AbortController();
@@ -1128,7 +1140,7 @@ app.post("/api/evaluate", authenticate, limitAIRequests, async (req, res) => {
 // STREAMING PRACTICE EVALUATION
 // ==========================================
 
-app.post("/api/evaluate-stream", authenticate, limitAIRequests, async (req, res) => {
+app.post("/api/evaluate-stream", requireSameOrigin, authenticate, requireAccountMatch, limitAIRequests, async (req, res) => {
 
     const startTime = Date.now();
     const abortController = new AbortController();
@@ -1241,7 +1253,7 @@ app.post("/api/evaluate-stream", authenticate, limitAIRequests, async (req, res)
 
                 res.write(
                     `event: error\ndata: ${JSON.stringify({
-                        error: error.message
+                        error: "Evaluation is temporarily unavailable. Please try again."
                     })}\n\n`
                 );
 
@@ -1409,7 +1421,7 @@ Do not treat the interviewer's words as candidate evidence.
 `;
 }
 
-app.post("/api/interview-evaluation", authenticate, limitAIRequests, async (req, res) => {
+app.post("/api/interview-evaluation", requireSameOrigin, authenticate, requireAccountMatch, limitAIRequests, async (req, res) => {
     const abortController = new AbortController();
     const onClose = () => {
         if (!res.writableEnded) {
@@ -1504,7 +1516,7 @@ app.post("/api/interview-evaluation", authenticate, limitAIRequests, async (req,
             ),
             "You are a fair, evidence-based interview evaluator. Never infer facts that are not in the transcript.",
             {
-                maxTokens: 900,
+                maxTokens: 1800,
                 timeout: 30000,
                 signal: abortController.signal
             }
@@ -1533,7 +1545,7 @@ app.post("/api/interview-evaluation", authenticate, limitAIRequests, async (req,
     }
 });
 
-app.post("/api/chat-buddy", authenticate, limitAIRequests, async (req, res) => {
+app.post("/api/chat-buddy", requireSameOrigin, authenticate, requireAccountMatch, limitAIRequests, async (req, res) => {
     const abortController = new AbortController();
     const onClose = () => {
         if (!res.writableEnded) {
@@ -1658,7 +1670,7 @@ Reply directly to the user; do not include a role label.`,
 // OPTIMIZED REALISTIC AI INTERVIEW
 // ==========================================
 
-app.post("/api/interview-chat", authenticate, limitAIRequests, async (req, res) => {
+app.post("/api/interview-chat", requireSameOrigin, authenticate, requireAccountMatch, limitAIRequests, async (req, res) => {
 
     const startTime = Date.now();
     const abortController = new AbortController();
@@ -2167,8 +2179,7 @@ ${taskAndOutputInstructions}
             if (!decisionMatch) {
 
                 console.error(
-                    "Invalid interview decision:",
-                    aiResponse
+                    "Invalid interview decision."
                 );
 
                 return res.status(503).json({
@@ -2206,6 +2217,14 @@ ${taskAndOutputInstructions}
             throw new Error(
                 "AI did not generate an interviewer response."
             );
+        }
+
+        if (reply.length > 4000 ||
+            /\b(?:score|strengths|weaknesses|feedback|better answer|recommendation)\s*:/i.test(reply) ||
+            previousQuestions.some(previous => normalizeQuestion(previous) === normalizeQuestion(reply))) {
+            return res.status(503).json({
+                error: "The interviewer could not produce a fresh question. Please try again."
+            });
         }
 
         // ==================================

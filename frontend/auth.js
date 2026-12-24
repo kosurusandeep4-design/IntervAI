@@ -5,7 +5,8 @@
         "intervai.sessions.v1",
         "intervai.preferences.v1",
         "intervai.chat.v1",
-        "intervai.active-session.v1"
+        "intervai.active-session.v1",
+        "intervai.cloud-excluded.v1"
     ];
     const screenTitles = {
         dashboard: "Dashboard",
@@ -26,7 +27,7 @@
             const scored = sessions.filter(item => Number.isFinite(item.score));
             return scored.length >= 3 && scored.reduce((sum, item) => sum + item.score, 0) / scored.length >= 8;
         }],
-        ["three-day-streak", "Consistent practice", "Practice on three consecutive days.", sessions => calculateStreak(sessions) >= 3]
+        ["three-day-streak", "Consistent practice", "Complete sessions on three consecutive days.", sessions => hasThreeDayStreak(sessions)]
     ];
     let activeUser = null;
     let accountPreferences = {};
@@ -66,6 +67,7 @@
                 ...options,
                 headers: {
                     ...(options.body ? { "Content-Type": "application/json" } : {}),
+                    ...(activeUser ? { "X-IntervAI-Account": activeUser.id } : {}),
                     ...(options.headers || {})
                 }
             });
@@ -91,7 +93,7 @@
 
     function localSessions() {
         try {
-            const saved = JSON.parse(localStorage.getItem("intervai.sessions.v1") || "null");
+            const saved = JSON.parse(window.intervaiStorage.getItem("intervai.sessions.v1") || "null");
             if (!saved || saved.version !== 1 || !Array.isArray(saved.sessions)) return [];
             return saved.sessions.filter(isSessionShape);
         } catch (_error) {
@@ -99,10 +101,11 @@
         }
     }
 
-    async function syncLocalSessions(local) {
+    async function syncLocalSessions(local, userId) {
         let imported = 0;
         const batchSize = 10;
         for (let offset = 0; offset < local.length; offset += batchSize) {
+            if (activeUser?.id !== userId) throw new Error("The signed-in account has changed.");
             const result = await request("/api/data/sessions/sync", {
                 method: "POST",
                 body: JSON.stringify({
@@ -156,6 +159,8 @@
     }
 
     function showApp(user) {
+        window.intervaiStorage.setUser(user.id);
+        byId("import-legacy-data").hidden = !window.intervaiStorage.canClaimLegacy(LOCAL_KEYS);
         setUser(user);
         byId("auth-shell").hidden = true;
         byId("app-shell").hidden = false;
@@ -166,6 +171,11 @@
 
     function showLogin() {
         activeUser = null;
+        window.intervaiStorage.setUser(null);
+        sessions = [];
+        accountPreferences = {};
+        window.intervaiRemoteSessions = [];
+        window.dispatchEvent(new CustomEvent("intervai:signed-out"));
         window.intervaiAccountReady = false;
         byId("app-shell").hidden = true;
         byId("auth-shell").hidden = false;
@@ -179,21 +189,41 @@
         window.dispatchEvent(new CustomEvent("intervai:account-ready"));
     }
 
+    async function loadRemoteSessions() {
+        const all = [];
+        for (let offset = 0; ; offset += 50) {
+            const data = await request(`/api/data/sessions?offset=${offset}`);
+            if (!Array.isArray(data.sessions)) throw new Error("Invalid account history response.");
+            all.push(...data.sessions);
+            if (data.sessions.length < 50) return all;
+        }
+    }
+
+    function readCloudExclusions() {
+        try {
+            const ids = JSON.parse(window.intervaiStorage.getItem("intervai.cloud-excluded.v1") || "[]");
+            return new Set(Array.isArray(ids) ? ids : []);
+        } catch {
+            return new Set();
+        }
+    }
+
     async function loadAccountData({ migrateLocal = true } = {}) {
+        const loadingUserId = activeUser?.id;
         byId("sync-status").textContent = "Loading account data…";
-        let remoteSessions = [];
+        let remoteSessions = Array.isArray(window.intervaiRemoteSessions) ? window.intervaiRemoteSessions.slice() : [];
         let accountDataLoaded = false;
         try {
             const results = await Promise.all([
-                request("/api/data/sessions"),
+                loadRemoteSessions(),
                 request("/api/data/preferences")
             ]);
-            remoteSessions = Array.isArray(results[0].sessions)
-                ? results[0].sessions.filter(isSessionShape)
-                : [];
+            if (activeUser?.id !== loadingUserId) return;
+            remoteSessions = results[0].filter(isSessionShape);
             accountPreferences = results[1].preferences || {};
             accountDataLoaded = true;
         } catch (error) {
+            if (activeUser?.id !== loadingUserId) return;
             if (error.message.includes("session has expired") ||
                 error.message.includes("Sign in to continue")) {
                 showLogin();
@@ -204,6 +234,7 @@
             notify(`${error.message} Your browser-local records have not been removed.`, true);
         }
 
+        if (activeUser?.id !== loadingUserId) return;
         const local = localSessions();
         const localPrefs = readLocalPreferences();
         const migratePreferences = {};
@@ -214,7 +245,7 @@
                     migratePreferences[key] = localPrefs[key];
                 }
             });
-        if (Object.keys(migratePreferences).length) {
+        if (accountDataLoaded && Object.keys(migratePreferences).length) {
             try {
                 const result = await request("/api/data/preferences", {
                     method: "PUT",
@@ -222,6 +253,7 @@
                         preferences: { ...accountPreferences, ...migratePreferences }
                     })
                 });
+                if (activeUser?.id !== loadingUserId) return;
                 accountPreferences = result.preferences || {
                     ...accountPreferences,
                     ...migratePreferences
@@ -236,7 +268,7 @@
             if (!seen.has(item.id)) merged.push(item);
         });
         merged.sort((left, right) => Date.parse(right.completedAt) - Date.parse(left.completedAt));
-        sessions = merged.slice(0, 50);
+        sessions = merged;
         window.intervaiRemoteSessions = remoteSessions;
         window.dispatchEvent(new CustomEvent("intervai:sessions-loaded", {
             detail: { sessions: sessions.slice(), remoteSessions: remoteSessions.slice() }
@@ -254,17 +286,22 @@
             }
         }
 
-        if (local.length && migrateLocal) {
+        const excluded = readCloudExclusions();
+        const remoteIds = new Set(remoteSessions.map(item => item.id));
+        const eligibleLocal = local.filter(item => !excluded.has(item.id) && !remoteIds.has(item.id));
+        if (eligibleLocal.length && migrateLocal && accountDataLoaded) {
             let imported = 0;
             try {
-                imported = await syncLocalSessions(local);
+                imported = await syncLocalSessions(eligibleLocal, loadingUserId);
+                if (activeUser?.id !== loadingUserId) return;
                 const syncedIds = new Set(remoteSessions.map(item => item.id));
                 const synchronizedSessions = [...remoteSessions];
-                local.forEach(item => {
+                eligibleLocal.forEach(item => {
                     if (!syncedIds.has(item.id)) synchronizedSessions.push(item);
                 });
                 window.intervaiRemoteSessions = synchronizedSessions;
-                sessions = synchronizedSessions.slice(0, 50);
+                sessions = [...synchronizedSessions, ...local.filter(item => !synchronizedSessions.some(remote => remote.id === item.id))]
+                    .sort((a, b) => Date.parse(b.completedAt) - Date.parse(a.completedAt));
                 window.dispatchEvent(new CustomEvent("intervai:sessions-loaded", {
                     detail: {
                         sessions: sessions.slice(),
@@ -307,7 +344,7 @@
 
     function readLocalPreferences() {
         try {
-            const parsed = JSON.parse(localStorage.getItem("intervai.preferences.v1") || "null");
+            const parsed = JSON.parse(window.intervaiStorage.getItem("intervai.preferences.v1") || "null");
             if (!parsed) return {};
             if (
                 parsed.version !== 1 ||
@@ -333,7 +370,7 @@
     function saveLocalPreferences(prefs) {
         try {
             const existing = readLocalPreferences();
-            localStorage.setItem("intervai.preferences.v1", JSON.stringify({
+            window.intervaiStorage.setItem("intervai.preferences.v1", JSON.stringify({
                 ...existing,
                 version: 1,
                 ...prefs
@@ -423,6 +460,17 @@
         return count;
     }
 
+    function hasThreeDayStreak(items) {
+        const days = new Set(items.map(item => new Date(item.completedAt).toDateString()));
+        return items.some(item => {
+            const day = new Date(item.completedAt);
+            day.setDate(day.getDate() - 1);
+            if (!days.has(day.toDateString())) return false;
+            day.setDate(day.getDate() - 1);
+            return days.has(day.toDateString());
+        });
+    }
+
     function renderAnalytics() {
         const root = byId("intervai-analytics-content");
         if (!root) return;
@@ -474,14 +522,15 @@
         }
         detail.append(heading, list);
         root.append(summary, detail);
+        if (typeof window.intervaiRenderInsights === "function") window.intervaiRenderInsights();
     }
 
     function renderAchievements() {
         const list = byId("achievements-list");
         if (!list) return;
         list.replaceChildren();
-        const xp = sessions.reduce((sum, item) => sum + item.answers.length * 10 + (item.type === "interview" ? 25 : 0), 0);
-        byId("achievement-xp").textContent = `${xp} XP`;
+        const earnedCount = achievementDefinitions.filter(([, , , predicate]) => predicate(sessions)).length;
+        byId("achievement-xp").textContent = `${earnedCount} / ${achievementDefinitions.length}`;
         const streak = calculateStreak(sessions);
         byId("achievement-streak").textContent = `${streak}-day active streak`;
         achievementDefinitions.forEach(([id, title, description, predicate]) => {
@@ -510,12 +559,18 @@
             screen.classList.toggle("is-visible", active);
         });
         document.querySelectorAll("[data-screen-target]").forEach(button => {
-            button.classList.toggle("is-active", button.dataset.screenTarget === name);
+            const active = button.dataset.screenTarget === name;
+            button.classList.toggle("is-active", active);
+            if (button.classList.contains("nav-item")) {
+                if (active) button.setAttribute("aria-current", "page");
+                else button.removeAttribute("aria-current");
+            }
         });
         byId("screen-title").textContent = screenTitles[name];
         byId("app-shell").classList.remove("mobile-nav-open");
         byId("mobile-menu-button").setAttribute("aria-expanded", "false");
-        if (updateHash && location.hash !== `#${name}`) history.replaceState(null, "", `#${name}`);
+        byId("mobile-nav-scrim").hidden = true;
+        if (updateHash && location.hash !== `#${name}`) history.pushState(null, "", `#${name}`);
     }
 
     function bindNavigation() {
@@ -526,10 +581,23 @@
             const shell = byId("app-shell");
             const opened = shell.classList.toggle("mobile-nav-open");
             byId("mobile-menu-button").setAttribute("aria-expanded", String(opened));
+            byId("mobile-nav-scrim").hidden = !opened;
+            if (opened) document.querySelector(".app-nav .nav-item")?.focus();
         });
         byId("mobile-nav-scrim").addEventListener("click", () => {
             byId("app-shell").classList.remove("mobile-nav-open");
             byId("mobile-menu-button").setAttribute("aria-expanded", "false");
+            byId("mobile-nav-scrim").hidden = true;
+            byId("mobile-menu-button").focus();
+        });
+        document.addEventListener("keydown", event => {
+            if (event.key === "Escape" && byId("app-shell").classList.contains("mobile-nav-open")) {
+                byId("mobile-nav-scrim").click();
+            }
+        });
+        window.addEventListener("popstate", () => {
+            const name = location.hash.slice(1);
+            showScreen(screenTitles[name] ? name : "dashboard", false);
         });
         const requested = location.hash.slice(1);
         if (screenTitles[requested]) showScreen(requested, false);
@@ -571,7 +639,8 @@
         });
         handleAuthForm("login-form", "login-status", "/api/auth/login", form => ({
             email: form.get("email"),
-            password: form.get("password")
+            password: form.get("password"),
+            remember: byId("remember-session").checked
         }), async data => {
             showApp(data.user);
             showScreen("dashboard");
@@ -625,11 +694,15 @@
                     method: "POST",
                     body: JSON.stringify({ password })
                 });
-                setFormStatus("reset-status", "Password updated. You can now sign in.");
-                setTimeout(() => {
-                    history.replaceState(null, "", "/");
-                    showAuthView("login");
-                }, 1200);
+                let logoutWarning = "";
+                try {
+                    await request("/api/auth/logout", { method: "POST" });
+                } catch {
+                    logoutWarning = " Sign out of any remaining session before continuing.";
+                }
+                history.replaceState(null, "", "/");
+                showLogin();
+                setFormStatus("login-status", "Password updated. You can now sign in." + logoutWarning);
             } catch (error) {
                 setFormStatus("reset-status", error.message, true);
             } finally {
@@ -688,12 +761,34 @@
             }
         });
 
+        byId("import-legacy-data").addEventListener("click", async () => {
+            if (!window.confirm("Import older records from this browser into this account? Only continue if these records belong to you.")) return;
+            try {
+                window.intervaiStorage.claimLegacy(LOCAL_KEYS);
+                byId("import-legacy-data").hidden = true;
+                window.dispatchEvent(new CustomEvent("intervai:authenticated", { detail: { user: activeUser } }));
+                await loadAccountData();
+                notify("Older browser records were copied where no account-specific copy existed. Original records remain in this browser.");
+            } catch (error) {
+                notify(error.message || "Browser records could not be imported.", true);
+            }
+        });
+
         byId("delete-cloud-history").addEventListener("click", async () => {
             if (!window.confirm("Delete all interview reports from your account? Browser-local copies are not removed.")) return;
             try {
-                await request("/api/data/sessions", { method: "DELETE" });
+                // Record exclusions before deletion so a later sign-in cannot re-import these copies.
                 const local = localSessions();
+                const excluded = readCloudExclusions();
+                local.forEach(item => excluded.add(item.id));
+                window.intervaiStorage.setItem("intervai.cloud-excluded.v1", JSON.stringify([...excluded]));
+                try {
+                    await request("/api/data/sessions", { method: "DELETE" });
+                } catch (error) {
+                    throw new Error(`${error.message} Deletion could not be confirmed. Local copies remain excluded from automatic sync.`);
+                }
                 sessions = local;
+                window.intervaiRemoteSessions = [];
                 window.dispatchEvent(new CustomEvent("intervai:sessions-loaded", {
                     detail: { sessions: sessions.slice(), remoteSessions: [] }
                 }));
@@ -709,7 +804,8 @@
         byId("clear-local-data-settings").addEventListener("click", () => {
             if (!window.confirm("Clear browser-local reports, preferences, chat, and unfinished drafts? Account data will not be deleted.")) return;
             try {
-                LOCAL_KEYS.forEach(key => localStorage.removeItem(key));
+                LOCAL_KEYS.forEach(key => window.intervaiStorage.removeItem(key));
+                window.dispatchEvent(new CustomEvent("intervai:local-data-cleared"));
                 sessions = window.intervaiRemoteSessions || [];
                 window.dispatchEvent(new CustomEvent("intervai:sessions-loaded", {
                     detail: { sessions: sessions.slice(), remoteSessions: sessions.slice() }
@@ -791,12 +887,21 @@
         try {
             const result = await request("/api/auth/session");
             if (!result?.user) throw new Error("Sign in to continue.");
+            if (location.pathname === "/reset-password") {
+                showAuthView("reset");
+                return;
+            }
             showApp(result.user);
             showScreen(screenTitles[currentScreen] ? currentScreen : "dashboard", false);
             await loadAccountData();
             markAccountReady();
         } catch (error) {
             showLogin();
+            if (location.pathname === "/reset-password") {
+                history.replaceState(null, "", "/");
+                setFormStatus("login-status", "This reset link is invalid or expired. Request a new one.", true);
+                return;
+            }
             if (error.message.includes("not configured")) {
                 const notice = byId("auth-configuration-notice");
                 notice.hidden = false;

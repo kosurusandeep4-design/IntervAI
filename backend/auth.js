@@ -51,7 +51,7 @@ function getSupabaseConfig() {
 function cookieOptions() {
     return {
         httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
+        secure: process.env.NODE_ENV === "production" || /^https:\/\//i.test(process.env.SITE_URL || ""),
         sameSite: "lax",
         path: "/"
     };
@@ -74,7 +74,7 @@ function readCookie(req, name) {
     }
 }
 
-function setSessionCookies(res, session) {
+function setSessionCookies(res, session, remember = true) {
     if (
         !session ||
         typeof session.access_token !== "string" ||
@@ -91,11 +91,15 @@ function setSessionCookies(res, session) {
 
     res.cookie(SESSION_COOKIE, session.access_token, {
         ...options,
-        maxAge: accessAge
+        ...(remember ? { maxAge: accessAge } : {})
     });
     res.cookie(REFRESH_COOKIE, session.refresh_token, {
         ...options,
-        maxAge: REFRESH_MAX_AGE_MS
+        ...(remember ? { maxAge: REFRESH_MAX_AGE_MS } : {})
+    });
+    res.cookie("intervai_remember", remember ? "1" : "0", {
+        ...options,
+        ...(remember ? { maxAge: REFRESH_MAX_AGE_MS } : {})
     });
 }
 
@@ -103,6 +107,7 @@ function clearSessionCookies(res) {
     const options = cookieOptions();
     res.clearCookie(SESSION_COOKIE, options);
     res.clearCookie(REFRESH_COOKIE, options);
+    res.clearCookie("intervai_remember", options);
 }
 
 function getSiteUrl(req) {
@@ -138,7 +143,12 @@ function getSiteUrl(req) {
 
 function requireSameOrigin(req, res, next) {
     const origin = req.get("origin");
-    if (!origin) return next();
+    if (!origin) {
+        if (["cross-site", "same-site"].includes(req.get("sec-fetch-site"))) {
+            return res.status(403).json({ error: "Cross-origin requests are not allowed." });
+        }
+        return next();
+    }
 
     try {
         if (new URL(origin).origin !== getSiteUrl(req)) {
@@ -192,7 +202,8 @@ async function supabaseRequest(path, {
     const response = await fetch(`${config.url}${path}`, {
         method,
         headers,
-        body: body === undefined ? undefined : JSON.stringify(body)
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: AbortSignal.timeout(15000)
     });
 
     const responseText = await response.text();
@@ -356,7 +367,7 @@ async function authenticate(req, res, next) {
                     error: "Your session has expired. Please sign in again."
                 });
             }
-            setSessionCookies(res, refreshed.data);
+            setSessionCookies(res, refreshed.data, readCookie(req, "intervai_remember") !== "0");
             accessToken = refreshed.data.access_token;
         }
 
@@ -378,7 +389,7 @@ async function authenticate(req, res, next) {
                     error: "Your session has expired. Please sign in again."
                 });
             }
-            setSessionCookies(res, refreshed.data);
+            setSessionCookies(res, refreshed.data, readCookie(req, "intervai_remember") !== "0");
             accessToken = refreshed.data.access_token;
             verified = await supabaseRequest("/auth/v1/user", {
                 accessToken
@@ -406,6 +417,15 @@ async function authenticate(req, res, next) {
             "We could not verify your session. Please try again."
         );
     }
+}
+
+function requireAccountMatch(req, res, next) {
+    if (req.get("x-intervai-account") !== req.user.id) {
+        return res.status(409).json({
+            error: "The signed-in account has changed. Reload the page before continuing."
+        });
+    }
+    return next();
 }
 
 function mountAuthRoutes(app) {
@@ -449,12 +469,12 @@ function mountAuthRoutes(app) {
                 });
             }
 
-            if (response.data?.session) {
-                setSessionCookies(res, response.data.session);
-            }
+            const session = response.data?.session ||
+                (response.data?.access_token && response.data?.refresh_token ? response.data : null);
+            if (session) setSessionCookies(res, session);
             return res.status(202).json({
-                requiresEmailVerification: !response.data?.session,
-                message: response.data?.session
+                requiresEmailVerification: !session,
+                message: session
                     ? "Account created."
                     : "If this address can be registered, check your inbox for a verification link."
             });
@@ -499,7 +519,7 @@ function mountAuthRoutes(app) {
                 });
             }
 
-            setSessionCookies(res, result.data);
+            setSessionCookies(res, result.data, req.body?.remember === true);
             return res.json({ user: publicUser(result.data.user) });
         } catch (error) {
             return authFailure(res, error, "Sign-in is temporarily unavailable.");
@@ -569,6 +589,8 @@ function mountAuthRoutes(app) {
 
             if (result.data?.access_token && result.data?.refresh_token) {
                 setSessionCookies(res, result.data);
+            } else if (type === "recovery") {
+                return res.redirect("/?auth=verification-error");
             }
 
             const nextPath = safeCallbackPath(req.query.next, type);
@@ -597,6 +619,7 @@ function mountAuthRoutes(app) {
         "/api/auth/profile",
         requireSameOrigin,
         authenticate,
+        requireAccountMatch,
         async (req, res) => {
             const fullName = req.body?.fullName;
             if (
@@ -692,10 +715,14 @@ function mountAuthRoutes(app) {
         return res.status(204).end();
     });
 
-    app.get("/api/data/sessions", authenticate, async (req, res) => {
+    app.get("/api/data/sessions", authenticate, requireAccountMatch, async (req, res) => {
+        const offset = Number(req.query.offset || 0);
+        if (!Number.isSafeInteger(offset) || offset < 0 || offset > 1000000) {
+            return res.status(400).json({ error: "Invalid session offset." });
+        }
         try {
             const result = await supabaseRequest(
-                "/rest/v1/interview_sessions?select=id,mode,category,job_role,experience_level,completed_at,duration_seconds,answers,score,evaluation&order=completed_at.desc&limit=50",
+                "/rest/v1/interview_sessions?select=id,mode,category,job_role,experience_level,completed_at,duration_seconds,answers,score,evaluation&order=completed_at.desc,id.desc&limit=50&offset=" + offset,
                 { accessToken: req.authAccessToken }
             );
             if (!result.response.ok) {
@@ -726,6 +753,7 @@ function mountAuthRoutes(app) {
         "/api/data/sessions/sync",
         requireSameOrigin,
         authenticate,
+        requireAccountMatch,
         async (req, res) => {
             const sessions = req.body?.sessions;
             if (
@@ -786,6 +814,7 @@ function mountAuthRoutes(app) {
         "/api/data/sessions",
         requireSameOrigin,
         authenticate,
+        requireAccountMatch,
         async (req, res) => {
             try {
                 const result = await supabaseRequest(
@@ -808,7 +837,7 @@ function mountAuthRoutes(app) {
         }
     );
 
-    app.get("/api/data/preferences", authenticate, async (req, res) => {
+    app.get("/api/data/preferences", authenticate, requireAccountMatch, async (req, res) => {
         try {
             const result = await supabaseRequest(
                 `/rest/v1/user_preferences?select=preferences&user_id=eq.${encodeURIComponent(req.user.id)}&limit=1`,
@@ -831,6 +860,7 @@ function mountAuthRoutes(app) {
         "/api/data/preferences",
         requireSameOrigin,
         authenticate,
+        requireAccountMatch,
         async (req, res) => {
             const preferences = req.body?.preferences;
             const valid =
@@ -887,6 +917,7 @@ function mountAuthRoutes(app) {
         "/api/auth/account",
         requireSameOrigin,
         authenticate,
+        requireAccountMatch,
         async (req, res) => {
             try {
                 const result = await supabaseRequest(
@@ -918,5 +949,6 @@ module.exports = {
     authenticate,
     mountAuthRoutes,
     requireSameOrigin,
+    requireAccountMatch,
     supabaseRequest
 };

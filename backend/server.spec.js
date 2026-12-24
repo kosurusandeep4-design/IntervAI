@@ -67,7 +67,8 @@ function requestJson(path, method, body, headers = {}) {
 
 function requestAuthenticatedJson(path, method, body) {
     return requestJson(path, method, body, {
-        Cookie: authenticatedCookies
+        Cookie: authenticatedCookies,
+        "X-IntervAI-Account": authenticatedUser.id
     });
 }
 
@@ -593,5 +594,118 @@ describe("API rate limiter", () => {
         expect(nextCalls).toBe(1);
         expect(response.statusCode).toBe(429);
         expect(response.headers["Retry-After"]).toBeTruthy();
+    });
+});
+
+describe("request protection and account preferences", () => {
+    it("rejects cross-origin AI requests before contacting providers", async () => {
+        vi.stubEnv("SITE_URL", "http://127.0.0.1");
+        const fetchProvider = vi.fn();
+        vi.stubGlobal("fetch", fetchProvider);
+        const response = await requestJson("/api/interview-chat", "POST", {}, {
+            Origin: "https://untrusted.example",
+            Cookie: authenticatedCookies
+        });
+        expect(response.status).toBe(403);
+        expect(fetchProvider).not.toHaveBeenCalled();
+    });
+
+    it("sets browser security headers and rejects inherited question categories", async () => {
+        const response = await requestJson("/api/question?category=__proto__", "GET");
+        expect(response.status).toBe(400);
+        expect(response.headers["content-security-policy"]).toContain("frame-ancestors 'none'");
+        expect(response.headers["x-content-type-options"]).toBe("nosniff");
+    });
+
+    it("uses session cookies when the user does not choose to stay signed in", async () => {
+        vi.stubEnv("SUPABASE_URL", "https://supabase.example.test");
+        vi.stubEnv("SUPABASE_PUBLISHABLE_KEY", "mock-key");
+        vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
+            access_token: "access", refresh_token: "refresh", expires_in: 3600,
+            user: authenticatedUser
+        }), { status: 200 })));
+        const response = await requestJson("/api/auth/login", "POST", {
+            email: authenticatedUser.email, password: "example-password", remember: false
+        });
+        expect(response.status).toBe(200);
+        expect(response.headers["set-cookie"].join(";")).not.toContain("Max-Age");
+        expect(response.headers["set-cookie"].join(";")).toContain("intervai_remember=0");
+    });
+
+    it("validates pagination before requesting account history", async () => {
+        const provider = vi.fn();
+        stubSupabaseAndAI(provider);
+        const response = await requestAuthenticatedJson("/api/data/sessions?offset=-1", "GET");
+        expect(response.status).toBe(400);
+        expect(provider).not.toHaveBeenCalled();
+    });
+});
+
+describe("account binding", () => {
+    it("refuses to delete history when the browser expects a different account", async () => {
+        const mutation = vi.fn();
+        stubSupabaseAndAI(mutation);
+        const response = await requestJson("/api/data/sessions", "DELETE", undefined, {
+            Cookie: authenticatedCookies,
+            "X-IntervAI-Account": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+        });
+        expect(response.status).toBe(409);
+        expect(mutation).not.toHaveBeenCalled();
+    });
+
+    it("accepts a signup session returned at the top level", async () => {
+        vi.stubEnv("SUPABASE_URL", "https://supabase.example.test");
+        vi.stubEnv("SUPABASE_PUBLISHABLE_KEY", "mock-key");
+        vi.stubEnv("SITE_URL", "http://127.0.0.1");
+        vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
+            access_token: "access", refresh_token: "refresh", expires_in: 3600,
+            user: authenticatedUser
+        }), { status: 200 })));
+        const response = await requestJson("/api/auth/signup", "POST", {
+            fullName: "Test Candidate", email: "candidate@example.test",
+            password: "example-secure-password"
+        });
+        expect(response.status).toBe(202);
+        expect(response.body.requiresEmailVerification).toBe(false);
+        expect(response.headers["set-cookie"].join(";")).toContain("intervai_access=");
+    });
+});
+
+describe("API boundary coverage", () => {
+    it("serves public options and health without a session", async () => {
+        expect((await requestJson("/api/test", "GET")).status).toBe(200);
+        const options = await requestJson("/api/interview-options", "GET");
+        expect(options.status).toBe(200);
+        expect(options.body.jobRoles).toContain("Backend Developer");
+        expect((await requestJson("/api/question?category=Technical", "GET")).status).toBe(200);
+    });
+
+    it("requires authentication for private endpoints", async () => {
+        vi.stubEnv("SUPABASE_URL", "https://supabase.example.test");
+        vi.stubEnv("SUPABASE_PUBLISHABLE_KEY", "mock-key");
+        const routes = [
+            ["GET", "/api/auth/session"], ["GET", "/api/data/sessions"],
+            ["GET", "/api/data/preferences"], ["PUT", "/api/data/preferences"],
+            ["POST", "/api/data/sessions/sync"], ["DELETE", "/api/data/sessions"],
+            ["PUT", "/api/auth/profile"], ["POST", "/api/auth/password"],
+            ["DELETE", "/api/auth/account"], ["POST", "/api/ai-question"],
+            ["POST", "/api/evaluate"], ["POST", "/api/evaluate-stream"],
+            ["POST", "/api/interview-chat"], ["POST", "/api/interview-evaluation"],
+            ["POST", "/api/chat-buddy"], ["POST", "/api/transcribe"]
+        ];
+        for (const [method, path] of routes) {
+            expect((await requestJson(path, method)).status, path).toBe(401);
+        }
+    });
+
+    it("rejects invalid inputs before requesting AI", async () => {
+        const upstream = vi.fn();
+        stubSupabaseAndAI(upstream);
+        for (const path of ["/api/ai-question", "/api/evaluate", "/api/evaluate-stream",
+            "/api/interview-chat", "/api/interview-evaluation", "/api/chat-buddy"]) {
+            const response = await requestAuthenticatedJson(path, "POST", { category: "invalid", message: "" });
+            expect(response.status, path).toBe(400);
+        }
+        expect(upstream).not.toHaveBeenCalled();
     });
 });

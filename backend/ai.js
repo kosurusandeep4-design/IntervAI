@@ -110,8 +110,14 @@ async function askAI(
             );
         }
 
+        const finishReason = data.candidates?.[0]?.finishReason;
+        if (finishReason && finishReason !== "STOP") {
+            throw new Error("Gemini could not complete the response. Please try again.");
+        }
+
         const content = data.candidates?.[0]?.content?.parts
-            ?.map(part => part.text || "")
+            ?.filter(part => !part.thought)
+            .map(part => part.text || "")
             .join("");
 
         if (!content) {
@@ -212,6 +218,8 @@ async function streamAI(
 
         let buffer = "";
         let fullResponse = "";
+        let finishReason = null;
+        let receivedDone = false;
 
         function processLine(line) {
             if (requestSignal.signal.aborted) return;
@@ -222,18 +230,33 @@ async function streamAI(
 
             const data = trimmed.slice(5).trim();
 
-            if (!data || data === "[DONE]") return;
+            if (!data) return;
+            if (data === "[DONE]") {
+                receivedDone = true;
+                return;
+            }
 
+            let parsed;
             try {
-                const parsed = JSON.parse(data);
+                parsed = JSON.parse(data);
+            } catch {
+                throw new Error("Gemini returned an invalid streaming response.");
+            }
+            if (parsed.candidates?.[0]?.finishReason) {
+                finishReason = parsed.candidates[0].finishReason;
+            }
+            if (parsed.error || parsed.promptFeedback?.blockReason) {
+                throw new Error("Gemini could not complete the response. Please try again.");
+            }
 
+            {
                 const parts =
                     parsed.candidates?.[0]?.content?.parts || [];
 
                 for (const part of parts) {
                     if (requestSignal.signal.aborted) return;
 
-                    if (part.text) {
+                    if (part.text && !part.thought) {
                         if (firstTokenTime === null) {
                             firstTokenTime = Date.now() - startTime;
 
@@ -252,11 +275,6 @@ async function streamAI(
                     }
                 }
 
-            } catch (error) {
-                console.error(
-                    "Gemini stream parsing error:",
-                    error.message
-                );
             }
         }
 
@@ -287,6 +305,10 @@ async function streamAI(
 
         if (buffer.trim()) {
             processLine(buffer);
+        }
+
+        if ((finishReason && finishReason !== "STOP") || (!finishReason && !receivedDone)) {
+            throw new Error("Gemini returned an incomplete response. Please try again.");
         }
 
         if (!fullResponse) {

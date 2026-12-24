@@ -2544,3 +2544,106 @@ dialog#intervai-session-report-dialog::backdrop {
         color: #d5d7e5;
     }
 }
+
+/* Keep controls legible and navigation usable at narrow widths. */
+:focus-visible {
+    outline: 3px solid var(--app-primary);
+    outline-offset: 3px;
+}
+
+.nav-item[aria-current="page"] {
+    box-shadow: inset 3px 0 0 var(--app-primary);
+}
+
+.settings-card > .btn {
+    margin: 6px 6px 0 0;
+}
+
+.activity-row {
+    gap: 16px;
+    overflow-wrap: anywhere;
+}
+
+#intervai-session-report-dialog {
+    color: var(--app-ink) !important;
+    background: var(--app-surface) !important;
+    border-color: var(--app-border) !important;
+}
+
+@media (max-width: 760px) {
+    .app-sidebar {
+        visibility: hidden;
+    }
+
+    .app-shell.mobile-nav-open .app-sidebar {
+        visibility: visible;
+    }
+
+    .auth-brand-copy > p:last-child {
+        font-size: 15px;
+        line-height: 1.5;
+    }
+
+    .auth-brand-copy .eyebrow {
+        font-size: 10px;
+    }
+
+    .auth-card input,
+    .settings-card input,
+    .setup-fields select,
+    .history-filters input,
+    .history-filters select {
+        font-size: 16px;
+    }
+
+    .auth-inline-row {
+        flex-wrap: wrap;
+    }
+
+    .activity-row {
+        flex-wrap: wrap;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        scroll-behavior: auto !important;
+        animation-duration: .01ms !important;
+        transition-duration: .01ms !important;
+    }
+}
+
+#intervai-local-insights {
+    display: grid;
+    gap: 12px;
+    padding: clamp(16px, 3vw, 28px);
+    border: 1px solid var(--app-border);
+    border-radius: var(--app-radius);
+    background: var(--app-surface);
+    color: var(--app-ink);
+}
+
+#intervai-local-insights p,
+#intervai-local-insights h3,
+#intervai-local-insights ul {
+    margin: 0;
+}
+
+#local-analytics-range {
+    width: fit-content;
+    min-height: 40px;
+    padding: 0 12px;
+    border: 1px solid var(--app-border-strong);
+    border-radius: 10px;
+    color: var(--app-ink);
+    background: var(--app-surface);
+}
+
+.activity-row strong {
+    font-size: 14px;
+}
+
+.activity-row p,
+.activity-row .btn {
+    font-size: 12px;
+}

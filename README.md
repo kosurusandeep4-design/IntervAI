@@ -11,9 +11,10 @@ IntervAI is an interview-preparation app with Practice Mode, a structured mock I
 
 ## Architecture
 
-- `frontend/index.html`, `frontend/app.css`, and `frontend/script.js` provide the static responsive app and interview flows.
+- `frontend/index.html`, `frontend/app.css`, `frontend/storage.js`, and `frontend/script.js` provide the static responsive app and interview flows.
 - `frontend/auth.js` manages the cookie-based auth UI, browser/account data migration, navigation, analytics, and settings.
 - `backend/server.js` serves the UI and existing AI/transcription APIs; `backend/auth.js` verifies Supabase sessions and applies authenticated data access.
 - `supabase/migrations/` contains user-scoped tables and row-level security policies.
 
 For manual deployment and recovery steps, see [Deployment and rollback](docs/deployment-rollback.md). No deployment is performed by this repository workflow.
+For the final review, verification results, and remaining setup, see [Quality pass](docs/quality-pass.md).
