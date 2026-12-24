@@ -1318,17 +1318,17 @@ async function evaluatePracticeAnswer() {
 
         practiceEvaluations.push(evaluation);
 
-        const scoreMatch = evaluation.match(
-            /Score:\s*(\d+(?:\.\d+)?)\s*\/\s*10/i
-        );
+// Remove Markdown formatting before extracting the score
+const cleanEvaluation = evaluation.replace(/\*/g, "");
 
-        const score = scoreMatch
-            ? Number(scoreMatch[1])
-            : 0;
+const scoreMatch = cleanEvaluation.match(
+    /Score:\s*(\d+(?:\.\d+)?)\s*\/\s*10/i
+);
 
-        practiceScores.push(score);
-
-        displayPracticeEvaluation(evaluation);
+// Only save a score when the AI actually provides one
+if (scoreMatch) {
+    practiceScores.push(Number(scoreMatch[1]));
+}
 
     } catch (error) {
 
@@ -1516,7 +1516,7 @@ function displayPracticeReport() {
 
             <br>
 
-            <h3>${practiceScores.length} / ${totalPracticeQuestions}</h3>
+            <h3>${practiceEvaluations.length} / ${totalPracticeQuestions}</h3>
 
             <p>Questions Completed</p>
 
