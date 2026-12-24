@@ -1,0 +1,198 @@
+{
+  "planHash": "fd8b44aa0850b7b17d722b6f76cb719fe16b48f39c15a8b923d25d7603bfb3c3",
+  "phase": "baseline",
+  "recordedAtUtc": "2026-12-24T07:05:44.9237738Z",
+  "retryCount": 0,
+  "resetBaseline": false,
+  "complete": true,
+  "result": {
+    "setupSucceeded": true,
+    "setupDurationMs": 5420,
+    "setupFailureOutput": null,
+    "assertions": [
+      {
+        "name": "home-page-responds",
+        "kind": "http-probe",
+        "verificationMethod": "http-status",
+        "passed": true,
+        "timedOut": false,
+        "skipped": false,
+        "skippedReason": null,
+        "exitCode": null,
+        "outputSample": "HTTP 200\n\u003C!DOCTYPE html\u003E\r\n\u003Chtml lang=\u0022en\u0022\u003E\r\n\r\n\u003Chead\u003E\r\n    \u003Cmeta charset=\u0022UTF-8\u0022\u003E\r\n    \u003Cmeta name=\u0022viewport\u0022 content=\u0022width=device-width, initial-scale=1.0\u0022\u003E\r\n\r\n    \u003Ctitle\u003EIntervAI \u2014 AI Interview Preparation Platform\u003C/title\u003E\r\n\r\n    \u003Cmeta name=\u0022description\u0022\r\n        content=\u0022Prepare for real-world interviews with IntervAI. Practice with AI-evaluated answers or take realistic live mock interviews with voice transcription.\u0022\u003E\r\n\r\n    \u003Clink rel=\u0022preconnect\u0022 href=\u0022https://fonts.googleapis.com\u0022\u003E\r\n    \u003Clink rel=\u0022preconnect\u0022 href=\u0022https://fonts.gstatic.com\u0022 crossorigin\u003E\r\n    \u003Clink href=\u0022https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700\u0026family=Plus\u002BJakarta\u002BSans:wght@600;700;800\u0026display=swap\u0022 rel=\u0022stylesheet\u0022\u003E\r\n\r\n    \u003Clink rel=\u0022stylesheet\u0022 href=\u0022style.css\u0022\u003E\r\n\u003C/head\u003E\r\n\r\n\u003Cbody\u003E\r\n\r\n    \u003C!-- Navigation --\u003E\r\n    \u003Cheader class=\u0022navbar\u0022\u003E\r\n        \u003Cdiv class=\u0022nav-inner\u0022\u003E\r\n            \u003Ca href=\u0022#home\u0022 class=\u0022logo\u0022 aria-label=\u0022IntervAI home\u0022\u003E\r\n                \u003Cspan class=\u0022logo-mark\u0022 aria-hidden=\u0022true\u0022\u003E\r\n                    \u003Csvg width=\u002220\u0022 height=\u002220\u0022 viewBox=\u00220 0 24 24\u0022 fill=\u0022none\u0022 stroke=\u0022currentColor\u0022 stroke-width=\u00222.2\u0022 stroke-linecap=\u0022round\u0022 stroke-linejoin=\u0022round\u0022\u003E\r\n                        \u003Cpath d=\u0022M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3L12 3z\u0022 /\u003E\r\n                    \u003C/svg\u003E\r\n                \u003C/span\u003E\r\n                \u003Cspan class=\u0022logo-text\u0022\u003EInterv\u003Cspan\u003EAI\u003C/span\u003E\u003C/span\u003E\r\n            \u003C/a\u003E\r\n\r\n            \u003Cnav class=\u0022nav-links\u0022 aria-label=\u0022Primary navigation\u0022\u003E\r\n                \u003Ca href=\u0022#home\u0022\u003EOverview\u003C/a\u003E\r\n                \u003Ca href=\u0022#modes\u0022\u003EModes\u003C/a\u003E\r\n                \u003Ca href=\u0022#interviews\u0022\u003EWorkspace\u003C/a\u003E\r\n                \u003Ca href=\u0022#about\u0022\u003EAbout\u003C/a\u003E\r\n            \u003C/nav\u003E\r\n\r\n            \u003Cbutton class=\u0022login-btn\u0022 type=\u0022button\u0022\u003E\r\n                Get Started\r\n                \u003Csvg width=\u002216\u0022 height=\u002216\u0022 viewBox=\u00220 0 24 24\u0022 fill=\u0022none\u0022 stroke=\u0022currentColor\u0022 stroke-width=\u00222\u0022 stroke-linecap=\u0022round\u0022 stroke-linejoin=\u0022round\u0022 aria-hidden=\u0022true\u0022\u003E\r\n                    \u003Cpath d=\u0022M5 12h14\u0022 /\u003E\r\n                    \u003Cpath d=\u0022m12 5 7 7-7 7\u0022 /\u003E\r\n                \u003C/svg\u003E\r\n            \u003C/button\u003E\r\n        \u003C/div\u003E\r\n    \u003C/header\u003E\r\n\r\n    \u003Cmain\u003E\r\n\r\n        \u003C!-- Hero / Welcome Section --\u003E\r\n        \u003Csection class=\u0022hero\u0022 id=\u0022home\u0022\u003E\r\n            \u003Cdiv class=\u0022container hero-grid\u0022\u003E\r\n                \u003Cdiv class=\u0022hero-content\u0022\u003E\r\n                    \u003Cdiv class=\u0022tagline\u0022\u003E\r\n                        \u003Cspan class=\u0022tagline-dot\u0022 aria-hidden=\u0022true\u0022\u003E\u003C/span\u003E\r\n                        AI Interview Preparation Platform\r\n                    \u003C/div\u003E\r\n\r\n                    \u003Ch1\u003E\r\n                        Prepare with clarity.\r\n                        \u003Cspan\u003EPerform with confidence.\u003C/span\u003E\r\n                    \u003C/h1\u003E\r\n\r\n                    \u003Cp class=\u0022description\u0022\u003E\r\n                        Structured mock interviews and instant AI answer evaluations built for job seekers.\r\n                        Speak naturally with local Whisper transcription and sharpen every response before the real call.\r\n                    \u003C/p\u003E\r\n\r\n                    \u003Cdiv class=\u0022hero-buttons\u0022\u003E\r\n                        \u003Cbutton class=\u0022start-btn btn btn-primary\u0022 type=\u0022button\u0022\u003E\r\n                            \u003Csvg width=\u002217\u0022 height=\u002217\u0022 viewBox=\u00220 0 24 24\u0022 fill=\u0022none\u0022 stroke=\u0022currentColor\u0022 stroke-width=\u00222\u0022 stroke-linecap=\u0022round\u0022 stroke-linejoin=\u0022round\u0022 aria-hidden=\u0022true\u0022\u003E\r\n                                \u003Cpath d=\u0022M9 11l3 3L22 4\u0022 /\u003E\r\n                                \u003Cpath d=\u0022M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11\u0022 /\u003E\r\n                            \u003C/svg\u003E\r\n                            Start Practice Mode\r\n                        \u003C/button\u003E\r\n\r\n                        \u003Cbutton class=\u0022interview-btn btn btn-secondary\u0022 type=\u0022button\u0022\u003E\r\n                            \u003Csvg width=\u002217\u0022 height=\u002217\u0022 viewBox=\u00220 0 24 24\u0022 fill=\u0022none\u0022 stroke=\u0022currentColor\u0022 stroke-width=\u00222\u0022 stroke-linecap=\u0022round\u0022 stroke-linejoin=\u0022round\u0022 aria-hidden=\u0022true\u0022\u003E\r\n                                \u003Cpath d=\u0022M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z\u0022 /\u003E\r\n                    \n\u2026[truncated]",
+        "durationMs": 9419
+      },
+      {
+        "name": "test-api-responds",
+        "kind": "http-probe",
+        "verificationMethod": "http-status",
+        "passed": true,
+        "timedOut": false,
+        "skipped": false,
+        "skippedReason": null,
+        "exitCode": null,
+        "outputSample": "HTTP 200\n{\u0022message\u0022:\u0022Frontend and backend are connected successfully!\u0022}\n--- server output ---\nnpm warn Unknown env config \u0022scripts-prepend-node-path\u0022. This will stop working in the next major version of npm. See \u0060npm help npmrc\u0060 for supported config options.\r\n\r\n\u003E backend@1.0.0 start\r\n\u003E node server.js\r\n\r\n\u25C7 injected env (2) from .env\r\nIntervAI server running on port 3100\r\n",
+        "durationMs": 4970
+      },
+      {
+        "name": "interview-options-respond",
+        "kind": "http-probe",
+        "verificationMethod": "http-status",
+        "passed": true,
+        "timedOut": false,
+        "skipped": false,
+        "skippedReason": null,
+        "exitCode": null,
+        "outputSample": "HTTP 200\n{\u0022categories\u0022:[\u0022HR\u0022,\u0022Technical\u0022,\u0022Java\u0022],\u0022jobRoles\u0022:[\u0022Java Developer\u0022,\u0022Frontend Developer\u0022,\u0022Backend Developer\u0022,\u0022Data Analyst\u0022,\u0022Full Stack Developer\u0022],\u0022experienceLevels\u0022:[\u0022Fresher\u0022,\u0022Intermediate\u0022,\u0022Experienced\u0022]}\n--- server output ---\nnpm warn Unknown env config \u0022scripts-prepend-node-path\u0022. This will stop working in the next major version of npm. See \u0060npm help npmrc\u0060 for supported config options.\r\n\r\n\u003E backend@1.0.0 start\r\n\u003E node server.js\r\n\r\n\u25C7 injected env (2) from .env\r\nIntervAI server running on port 3100\r\n",
+        "durationMs": 3689
+      },
+      {
+        "name": "tests-pass",
+        "kind": "process",
+        "verificationMethod": "test-results",
+        "passed": false,
+        "timedOut": false,
+        "skipped": false,
+        "skippedReason": null,
+        "exitCode": 1,
+        "outputSample": "npm warn Unknown env config \u0022scripts-prepend-node-path\u0022. This will stop working in the next major version of npm. See \u0060npm help npmrc\u0060 for supported config options.\r\n\r\n\u003E backend@1.0.0 test\r\n\u003E echo \u0022Error: no test specified\u0022 \u0026\u0026 exit 1\r\n\r\n\u0022Error: no test specified\u0022 \r\n",
+        "durationMs": 2250,
+        "testResults": {
+          "testFramework": "unknown",
+          "runnerDetectedFrom": "none",
+          "testsTotal": 0,
+          "testsPassed": 0,
+          "testsFailed": 0,
+          "testsSkipped": 0,
+          "parseFailed": true
+        }
+      }
+    ],
+    "executions": [
+      {
+        "source": "setup[0]",
+        "resolvedExecutable": "C:\\Program Files\\nodejs\\npm.cmd",
+        "args": [
+          "ci"
+        ],
+        "cwd": "C:\\Users\\Kosur\\OneDrive\\Desktop\\IntervAI\\backend",
+        "env": {},
+        "prependPath": [],
+        "platform": "win32",
+        "nodeExecutable": "C:\\Program Files\\nodejs\\node.EXE",
+        "nodeVersion": "v26.15.1",
+        "packageManager": "npm",
+        "packageManagerExecutable": "C:\\Program Files\\nodejs\\npm.cmd",
+        "packageManagerVersion": "11.21.3",
+        "cleanup": {
+          "RootProcessId": 13192,
+          "Completed": true,
+          "ProcessesObserved": 5,
+          "ProcessesTerminated": 0,
+          "Failure": null
+        }
+      },
+      {
+        "source": "home-page-responds",
+        "resolvedExecutable": "C:\\Program Files\\nodejs\\npm.cmd",
+        "args": [
+          "run",
+          "start"
+        ],
+        "cwd": "C:\\Users\\Kosur\\OneDrive\\Desktop\\IntervAI\\backend",
+        "env": {
+          "PORT": "3100"
+        },
+        "prependPath": [],
+        "platform": "win32",
+        "nodeExecutable": "C:\\Program Files\\nodejs\\node.EXE",
+        "nodeVersion": "v26.15.1",
+        "packageManager": "npm",
+        "packageManagerExecutable": "C:\\Program Files\\nodejs\\npm.cmd",
+        "packageManagerVersion": "11.21.3",
+        "cleanup": {
+          "RootProcessId": 24628,
+          "Completed": true,
+          "ProcessesObserved": 9,
+          "ProcessesTerminated": 7,
+          "Failure": null
+        }
+      },
+      {
+        "source": "test-api-responds",
+        "resolvedExecutable": "C:\\Program Files\\nodejs\\npm.cmd",
+        "args": [
+          "run",
+          "start"
+        ],
+        "cwd": "C:\\Users\\Kosur\\OneDrive\\Desktop\\IntervAI\\backend",
+        "env": {
+          "PORT": "3100"
+        },
+        "prependPath": [],
+        "platform": "win32",
+        "nodeExecutable": "C:\\Program Files\\nodejs\\node.EXE",
+        "nodeVersion": "v26.15.1",
+        "packageManager": "npm",
+        "packageManagerExecutable": "C:\\Program Files\\nodejs\\npm.cmd",
+        "packageManagerVersion": "11.21.3",
+        "cleanup": {
+          "RootProcessId": 25392,
+          "Completed": true,
+          "ProcessesObserved": 9,
+          "ProcessesTerminated": 7,
+          "Failure": null
+        }
+      },
+      {
+        "source": "interview-options-respond",
+        "resolvedExecutable": "C:\\Program Files\\nodejs\\npm.cmd",
+        "args": [
+          "run",
+          "start"
+        ],
+        "cwd": "C:\\Users\\Kosur\\OneDrive\\Desktop\\IntervAI\\backend",
+        "env": {
+          "PORT": "3100"
+        },
+        "prependPath": [],
+        "platform": "win32",
+        "nodeExecutable": "C:\\Program Files\\nodejs\\node.EXE",
+        "nodeVersion": "v26.15.1",
+        "packageManager": "npm",
+        "packageManagerExecutable": "C:\\Program Files\\nodejs\\npm.cmd",
+        "packageManagerVersion": "11.21.3",
+        "cleanup": {
+          "RootProcessId": 25068,
+          "Completed": true,
+          "ProcessesObserved": 9,
+          "ProcessesTerminated": 7,
+          "Failure": null
+        }
+      },
+      {
+        "source": "tests-pass",
+        "resolvedExecutable": "C:\\Program Files\\nodejs\\npm.cmd",
+        "args": [
+          "test"
+        ],
+        "cwd": "C:\\Users\\Kosur\\OneDrive\\Desktop\\IntervAI\\backend",
+        "env": {},
+        "prependPath": [],
+        "platform": "win32",
+        "nodeExecutable": "C:\\Program Files\\nodejs\\node.EXE",
+        "nodeVersion": "v26.15.1",
+        "packageManager": "npm",
+        "packageManagerExecutable": "C:\\Program Files\\nodejs\\npm.cmd",
+        "packageManagerVersion": "11.21.3",
+        "cleanup": {
+          "RootProcessId": 25936,
+          "Completed": true,
+          "ProcessesObserved": 6,
+          "ProcessesTerminated": 1,
+          "Failure": null
+        }
+      }
+    ]
+  }
+}
