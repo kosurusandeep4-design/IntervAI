@@ -2,6 +2,7 @@ import http from "node:http";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 const { app, createRateLimiter } = require("./server");
+const { legacyReportId } = require("./auth");
 
 let server;
 let port;
@@ -42,7 +43,7 @@ function requestJson(path, method, body, headers = {}) {
                 let parsedBody;
 
                 try {
-                    parsedBody = responseBody ? JSON.parse(responseBody) : null;
+                    parsedBody = response.statusCode >= 300 && response.statusCode < 400 ? responseBody : responseBody ? JSON.parse(responseBody) : null;
                 } catch (error) {
                     return reject(error);
                 }
@@ -119,99 +120,72 @@ afterAll(async () => {
     vi.unstubAllEnvs();
 });
 
-describe("final interview evaluation API", () => {
-    it("evaluates the completed interview with the supplied conversation", async () => {
-        const mockFetch = vi.fn().mockResolvedValue(new Response(
-            JSON.stringify({
-                candidates: [{
-                    content: {
-                        parts: [{ text: "Overall score: 8/10\nStrong: Clear reasoning." }]
-                    }
-                }]
-            }),
-            { status: 200, headers: { "Content-Type": "application/json" } }
-        ));
-        vi.stubEnv("GEMINI_API_KEY", "mock-gemini-key");
-        stubSupabaseAndAI(mockFetch);
+const interviewContext = { category: "Technical", jobRole: "Backend Developer", experienceLevel: "Intermediate" };
 
-        const response = await requestAuthenticatedJson(
-            "/api/interview-evaluation",
-            "POST",
-            {
-                category: "Technical",
-                jobRole: "Backend Developer",
-                experienceLevel: "Intermediate",
-                history: interviewHistory()
-            }
-        );
+function geminiText(text) {
+    return new Response(JSON.stringify({ candidates: [{ finishReason: "STOP", content: { parts: [{ text }] } }] }));
+}
 
-        expect(response.status).toBe(200);
-        expect(response.body.evaluation).toContain("Overall score: 8/10");
-        expect(mockFetch).toHaveBeenCalledOnce();
-        const requestBody = JSON.parse(mockFetch.mock.calls[0][1].body);
-        expect(requestBody.contents[0].parts[0].text)
-            .toContain("Answer 10: I would first clarify the requirements.");
+describe("server-verified interview progress", () => {
+    it("rejects fabricated transcripts and requires a completed server session", async () => {
+        const provider = vi.fn();
+        stubSupabaseAndAI(provider);
+        const response = await requestAuthenticatedJson("/api/interview-evaluation", "POST", {
+            ...interviewContext, history: interviewHistory()
+        });
+        expect(response.status).toBe(409);
+        expect(provider).not.toHaveBeenCalled();
     });
 
-    it("keeps live interview responses separate from evaluation", async () => {
-        const mockFetch = vi.fn().mockResolvedValue(new Response(
-            JSON.stringify({
-                candidates: [{
-                    content: {
-                        parts: [{
-                            text: "DECISION: NEXT_QUESTION\nWhat tradeoffs did you consider?"
-                        }]
-                    }
-                }]
-            }),
-            { status: 200, headers: { "Content-Type": "application/json" } }
-        ));
-        vi.stubEnv("GEMINI_API_KEY", "mock-gemini-key");
-        stubSupabaseAndAI(mockFetch);
-
-        const response = await requestAuthenticatedJson(
-            "/api/interview-chat",
-            "POST",
-            {
-                action: "answer",
-                category: "Technical",
-                jobRole: "Backend Developer",
-                experienceLevel: "Intermediate",
-                history: [{
-                    role: "interviewer",
-                    content: "How do you design a resilient API?"
-                }],
-                answer: "I would define retries and idempotency.",
-                questionNumber: 1,
-                followUpCount: 0
+    it("advances ten server-issued questions, rejects jumps, and evaluates only stored answers", async () => {
+        let count = 0;
+        const provider = vi.fn(async (_url, options) => {
+            const body = JSON.parse(options.body);
+            if (!body.generationConfig.responseSchema) return geminiText("Overall score: 8/10");
+            count++;
+            const prompt = JSON.parse(body.contents[0].parts[0].text);
+            if (prompt.instruction.includes("follow-up if needed")) {
+                return geminiText(JSON.stringify({ question: "", followUp: false }));
             }
-        );
-
-        expect(response.status).toBe(200);
-        expect(response.body.reply)
-            .toBe("What tradeoffs did you consider?");
-        expect(response.body).not.toHaveProperty("evaluation");
-        expect(response.body).not.toHaveProperty("score");
+            return geminiText(JSON.stringify({ question: "How would you solve problem " + count + "?", followUp: false }));
+        });
+        vi.stubEnv("GEMINI_API_KEY", "mock-key");
+        stubSupabaseAndAI(provider);
+        const start = await requestAuthenticatedJson("/api/interview-chat", "POST", { ...interviewContext, action: "start" });
+        expect(start.status).toBe(200);
+        const token = start.body.interviewToken;
+        const jump = await requestAuthenticatedJson("/api/interview-chat", "POST", {
+            ...interviewContext, action: "answer", interviewToken: token, step: 9, answer: "Jump"
+        });
+        expect(jump.status).toBe(409);
+        for (let step = 0; step < 10; step++) {
+            const input = { ...interviewContext, action: "answer", interviewToken: token, step, answer: "Answer " + step };
+            const response = await requestAuthenticatedJson("/api/interview-chat", "POST", input);
+            expect(response.status).toBe(200);
+            expect(response.body.finished).toBe(step === 9);
+            expect(response.body).not.toHaveProperty("score");
+            if (step === 0) {
+                const replay = await requestAuthenticatedJson("/api/interview-chat", "POST", input);
+                expect(replay.body.step).toBe(1);
+            }
+        }
+        const result = await requestAuthenticatedJson("/api/interview-evaluation", "POST", {
+            interviewToken: token, history: [{ role: "candidate", content: "Injected" }]
+        });
+        expect(result.status).toBe(200);
+        const prompt = JSON.parse(provider.mock.calls.at(-1)[1].body).contents[0].parts[0].text;
+        expect(prompt).toContain("Answer 9");
+        expect(prompt).not.toContain("Injected");
     });
 
-    it("rejects incomplete interviews before calling the AI provider", async () => {
-        const mockFetch = vi.fn();
-        vi.stubEnv("GEMINI_API_KEY", "mock-gemini-key");
-        stubSupabaseAndAI(mockFetch);
-
-        const response = await requestAuthenticatedJson(
-            "/api/interview-evaluation",
-            "POST",
-            {
-                category: "Technical",
-                jobRole: "Backend Developer",
-                experienceLevel: "Intermediate",
-                history: interviewHistory(9)
-            }
-        );
-
-        expect(response.status).toBe(400);
-        expect(mockFetch).not.toHaveBeenCalled();
+    it("rejects malformed, coaching, and multi-question AI output without advancing", async () => {
+        const provider = vi.fn(async () => geminiText(JSON.stringify({
+            question: "Feedback: good answer. Why? How?", followUp: false
+        })));
+        vi.stubEnv("GEMINI_API_KEY", "mock-key");
+        stubSupabaseAndAI(provider);
+        const result = await requestAuthenticatedJson("/api/interview-chat", "POST", { ...interviewContext, action: "start" });
+        expect(result.status).toBe(503);
     });
 });
 
@@ -291,128 +265,6 @@ describe("career coach API", () => {
         expect(response.status).toBe(503);
         expect(response.body.error).toContain("not configured");
         expect(mockFetch).not.toHaveBeenCalled();
-    });
-});
-
-describe("interview progression state machine", () => {
-    it("allows a relevant follow-up on the tenth main question", async () => {
-        const mockFetch = vi.fn().mockResolvedValue(new Response(
-            JSON.stringify({
-                candidates: [{
-                    content: {
-                        parts: [{
-                            text: "DECISION: FOLLOW_UP\nWhat was your specific contribution?"
-                        }]
-                    }
-                }]
-            }),
-            { status: 200, headers: { "Content-Type": "application/json" } }
-        ));
-        vi.stubEnv("GEMINI_API_KEY", "mock-gemini-key");
-        stubSupabaseAndAI(mockFetch);
-
-        const response = await requestAuthenticatedJson("/api/interview-chat", "POST", {
-            action: "answer",
-            category: "Technical",
-            jobRole: "Backend Developer",
-            experienceLevel: "Intermediate",
-            history: interviewHistory(),
-            answer: "I helped improve the service reliability.",
-            questionNumber: 10,
-            followUpCount: 0
-        });
-
-        expect(response.status).toBe(200);
-        expect(response.body.reply)
-            .toBe("What was your specific contribution?");
-        expect(response.body.questionNumber).toBe(10);
-        expect(response.body.followUpCount).toBe(1);
-        expect(response.body.finished).toBe(false);
-    });
-
-    it("does not allow the AI to end an interview before question ten", async () => {
-        const mockFetch = vi.fn().mockResolvedValue(new Response(
-            JSON.stringify({
-                candidates: [{
-                    content: {
-                        parts: [{ text: "DECISION: END_INTERVIEW\nThank you." }]
-                    }
-                }]
-            }),
-            { status: 200, headers: { "Content-Type": "application/json" } }
-        ));
-        vi.stubEnv("GEMINI_API_KEY", "mock-gemini-key");
-        stubSupabaseAndAI(mockFetch);
-
-        const response = await requestAuthenticatedJson("/api/interview-chat", "POST", {
-            action: "answer",
-            category: "Technical",
-            jobRole: "Backend Developer",
-            experienceLevel: "Intermediate",
-            history: interviewHistory(8),
-            answer: "I would improve the system gradually.",
-            questionNumber: 9,
-            followUpCount: 0
-        });
-
-        expect(response.status).toBe(503);
-        expect(response.body.finished).not.toBe(true);
-    });
-
-    it("rejects a client that jumps ahead of its conversation history", async () => {
-        const mockFetch = vi.fn();
-        vi.stubEnv("GEMINI_API_KEY", "mock-gemini-key");
-        stubSupabaseAndAI(mockFetch);
-
-        const response = await requestAuthenticatedJson("/api/interview-chat", "POST", {
-            action: "answer",
-            category: "Technical",
-            jobRole: "Backend Developer",
-            experienceLevel: "Intermediate",
-            history: [{
-                role: "interviewer",
-                content: "How do you design a resilient API?"
-            }],
-            answer: "I would define retries and idempotency.",
-            questionNumber: 10,
-            followUpCount: 0
-        });
-
-        expect(response.status).toBe(409);
-        expect(mockFetch).not.toHaveBeenCalled();
-    });
-
-    it("ends the interview only after the final main question", async () => {
-        const mockFetch = vi.fn().mockResolvedValue(new Response(
-            JSON.stringify({
-                candidates: [{
-                    content: {
-                        parts: [{
-                            text: "DECISION: END_INTERVIEW\nThank you for your time."
-                        }]
-                    }
-                }]
-            }),
-            { status: 200, headers: { "Content-Type": "application/json" } }
-        ));
-        vi.stubEnv("GEMINI_API_KEY", "mock-gemini-key");
-        stubSupabaseAndAI(mockFetch);
-
-        const response = await requestAuthenticatedJson("/api/interview-chat", "POST", {
-            action: "answer",
-            category: "Technical",
-            jobRole: "Backend Developer",
-            experienceLevel: "Intermediate",
-            history: interviewHistory(9),
-            answer: "I would monitor service health and error rates.",
-            questionNumber: 10,
-            followUpCount: 0
-        });
-
-        expect(response.status).toBe(200);
-        expect(response.body.finished).toBe(true);
-        expect(response.body.transition).toBe("complete");
-        expect(response.body.questionNumber).toBe(10);
     });
 });
 
@@ -512,8 +364,8 @@ describe("Supabase authentication", () => {
 
     it("derives the owner of cloud data from the verified account", async () => {
         const postgrestFetch = vi.fn().mockResolvedValue(new Response(
-            JSON.stringify([{ id: "11111111-1111-4111-8111-111111111111" }]),
-            { status: 201, headers: { "Content-Type": "application/json" } }
+            JSON.stringify({ generation: 3, imported: ["11111111-1111-4111-8111-111111111111"], skipped: [] }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
         ));
         stubSupabaseAndAI(postgrestFetch);
 
@@ -527,6 +379,7 @@ describe("Supabase authentication", () => {
             "/api/data/sessions/sync",
             "POST",
             {
+                generation: 3,
                 sessions: [{
                     id: "11111111-1111-4111-8111-111111111111",
                     user_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
@@ -544,15 +397,12 @@ describe("Supabase authentication", () => {
         );
 
         expect(response.status).toBe(200);
-        expect(response.body.imported).toBe(1);
+        expect(response.body.imported).toHaveLength(1);
         expect(postgrestFetch).toHaveBeenCalledOnce();
         const [url, options] = postgrestFetch.mock.calls[0];
-        expect(new URL(url).pathname).toBe("/rest/v1/interview_sessions");
-        expect(options.headers.Authorization).toBe(
-            "Bearer mock-access-token"
-        );
-        expect(JSON.parse(options.body)[0].user_id)
-            .toBe(authenticatedUser.id);
+        expect(new URL(url).pathname).toBe("/rest/v1/rpc/intervai_sync_history");
+        expect(options.headers.Authorization).toBe("Bearer mock-access-token");
+        expect(JSON.parse(options.body).p_sessions[0]).not.toHaveProperty("user_id");
     });
 });
 
@@ -671,6 +521,94 @@ describe("account binding", () => {
     });
 });
 
+describe("recovery and history integrity", () => {
+    it("binds a single-use recovery grant to the verified account", async () => {
+        const userB = { ...authenticatedUser, id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" };
+        const updates = [];
+        vi.stubEnv("SUPABASE_URL", "https://supabase.example.test");
+        vi.stubEnv("SUPABASE_PUBLISHABLE_KEY", "mock-key");
+        vi.stubGlobal("fetch", vi.fn(async (url, options) => {
+            const path = new URL(url).pathname;
+            if (path === "/auth/v1/verify") return new Response(JSON.stringify({ access_token: "token-a", refresh_token: "refresh-a", user: authenticatedUser }));
+            const token = options.headers.Authorization;
+            const user = token === "Bearer token-b" ? userB : authenticatedUser;
+            if (options.method === "PUT") updates.push(user.id);
+            return new Response(JSON.stringify(user));
+        }));
+        const callback = await requestJson("/auth/callback?token_hash=valid-recovery-hash&type=recovery", "GET");
+        expect(callback.status).toBe(303);
+        const grant = callback.headers["set-cookie"].find(c => /^intervai_recovery=[0-9a-f]/.test(c)).split(";")[0];
+        const password = { password: "a-new-secure-password" };
+        const send = (token, id) => requestJson("/api/auth/password", "POST", password, {
+            Cookie: `intervai_access=${token}; ${grant}`, "X-IntervAI-Account": id
+        });
+        expect((await send("token-b", userB.id)).status).toBe(403);
+        expect(updates).toEqual([]);
+        expect((await send("token-a", authenticatedUser.id)).status).toBe(200);
+        expect((await send("token-a", authenticatedUser.id)).status).toBe(403);
+        expect(updates).toEqual([authenticatedUser.id]);
+    });
+
+    it("rejects stale in-flight sync after deletion and forwards only user-scoped RPCs", async () => {
+        let entered, release;
+        const started = new Promise(resolve => { entered = resolve; });
+        const pending = new Promise(resolve => { release = resolve; });
+        const calls = [];
+        stubSupabaseAndAI(async (url, options) => {
+            const path = new URL(url).pathname;
+            calls.push([path, options]);
+            if (path.endsWith("intervai_sync_history")) {
+                entered(); await pending;
+                return new Response(JSON.stringify({ stale: true, generation: 1 }));
+            }
+            return new Response("1");
+        });
+        const sync = requestAuthenticatedJson("/api/data/sessions/sync", "POST", { generation: 0, sessions: [] });
+        await started;
+        const deletion = await requestAuthenticatedJson("/api/data/sessions", "DELETE");
+        expect(deletion.body.generation).toBe(1);
+        release();
+        expect((await sync).status).toBe(409);
+        expect(calls.map(([path]) => path)).toEqual(["/rest/v1/rpc/intervai_sync_history", "/rest/v1/rpc/intervai_delete_history"]);
+        expect(calls.every(([, options]) => options.headers.Authorization === "Bearer mock-access-token")).toBe(true);
+    });
+
+    it("maps legacy IDs stably per account and rejects absent IDs", () => {
+        const id = legacyReportId(authenticatedUser.id, "session-123-old");
+        expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-8[0-9a-f]{3}-[0-9a-f]{12}$/);
+        expect(legacyReportId(authenticatedUser.id, "session-123-old")).toBe(id);
+        expect(legacyReportId("other-user", "session-123-old")).not.toBe(id);
+        expect(legacyReportId(authenticatedUser.id, null)).toBeNull();
+    });
+
+    it("skips invalid reports without blocking valid legacy imports", async () => {
+        const provider = vi.fn(async (_url, options) => {
+            const body = JSON.parse(options.body);
+            expect(body.p_sessions).toHaveLength(1);
+            return new Response(JSON.stringify({ generation: 0, imported: [body.p_sessions[0].id], skipped: [] }));
+        });
+        stubSupabaseAndAI(provider);
+        const valid = { id: "old-id", type: "practice", category: "HR", jobRole: "Java Developer",
+            experienceLevel: "Fresher", completedAt: "2026-01-01T00:00:00Z", durationSeconds: 60,
+            answers: Array(5).fill({ question: "Q", answer: "A", evaluation: "E", score: 8 }), score: 8, evaluation: "E" };
+        const result = await requestAuthenticatedJson("/api/data/sessions/sync", "POST", {
+            generation: 0, legacy: true, sessions: [valid, { id: "broken" }]
+        });
+        expect(result.status).toBe(200);
+        expect(result.body.imported).toHaveLength(1);
+        expect(result.body.skipped[0].reason).toBe("invalid");
+    });
+
+    it("requires old tabs to reload before protected requests", async () => {
+        const provider = vi.fn();
+        stubSupabaseAndAI(provider);
+        const result = await requestJson("/api/data/sessions", "GET", undefined, { Cookie: authenticatedCookies });
+        expect(result.status).toBe(428);
+        expect(result.body.error).toContain("Reload");
+        expect(provider).not.toHaveBeenCalled();
+    });
+});
+
 describe("API boundary coverage", () => {
     it("serves public options and health without a session", async () => {
         expect((await requestJson("/api/test", "GET")).status).toBe(200);
@@ -704,7 +642,7 @@ describe("API boundary coverage", () => {
         for (const path of ["/api/ai-question", "/api/evaluate", "/api/evaluate-stream",
             "/api/interview-chat", "/api/interview-evaluation", "/api/chat-buddy"]) {
             const response = await requestAuthenticatedJson(path, "POST", { category: "invalid", message: "" });
-            expect(response.status, path).toBe(400);
+            expect(response.status, path).toBe(path === "/api/interview-evaluation" ? 409 : 400);
         }
         expect(upstream).not.toHaveBeenCalled();
     });

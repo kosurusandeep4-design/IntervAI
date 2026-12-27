@@ -95,7 +95,8 @@ async function askAI(
                         parts: [{ text: prompt }]
                     }],
                     generationConfig: {
-                        maxOutputTokens: options.maxTokens || 900
+                        maxOutputTokens: options.maxTokens || 900,
+                        ...(options.responseSchema ? { responseMimeType: "application/json", responseSchema: options.responseSchema } : {})
                     }
                 }),
                 signal: requestSignal.signal

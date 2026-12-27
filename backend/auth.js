@@ -1,5 +1,20 @@
 "use strict";
 
+const { createExpiringStore } = require("./security-state");
+const { createHash } = require("node:crypto");
+const recoveryGrants = createExpiringStore({ ttl: 10 * 60_000 });
+const RECOVERY_COOKIE = "intervai_recovery";
+
+function legacyReportId(userId, id) {
+    if (typeof id !== "string" || !id || id.length > 256) return null;
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) return id;
+    const hex = createHash("sha256").update(JSON.stringify(["intervai-legacy-v1", userId, id])).digest("hex").slice(0, 32).split("");
+    hex[12] = "8";
+    hex[16] = "8";
+    const h = hex.join("");
+    return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
 const SESSION_COOKIE = "intervai_access";
 const REFRESH_COOKIE = "intervai_refresh";
 const SESSION_MAX_AGE_MS = 60 * 60 * 1000;
@@ -108,6 +123,11 @@ function clearSessionCookies(res) {
     res.clearCookie(SESSION_COOKIE, options);
     res.clearCookie(REFRESH_COOKIE, options);
     res.clearCookie("intervai_remember", options);
+    res.clearCookie(RECOVERY_COOKIE, options);
+}
+
+function clearRecoveryCookie(res) {
+    res.clearCookie(RECOVERY_COOKIE, cookieOptions());
 }
 
 function getSiteUrl(req) {
@@ -420,6 +440,9 @@ async function authenticate(req, res, next) {
 }
 
 function requireAccountMatch(req, res, next) {
+    if (!req.get("x-intervai-account")) {
+        return res.status(428).json({ error: "This page is outdated. Reload it to continue safely." });
+    }
     if (req.get("x-intervai-account") !== req.user.id) {
         return res.status(409).json({
             error: "The signed-in account has changed. Reload the page before continuing."
@@ -519,6 +542,7 @@ function mountAuthRoutes(app) {
                 });
             }
 
+            clearRecoveryCookie(res);
             setSessionCookies(res, result.data, req.body?.remember === true);
             return res.json({ user: publicUser(result.data.user) });
         } catch (error) {
@@ -589,6 +613,18 @@ function mountAuthRoutes(app) {
 
             if (result.data?.access_token && result.data?.refresh_token) {
                 setSessionCookies(res, result.data);
+                clearRecoveryCookie(res);
+                if (type === "recovery") {
+                    const verified = await supabaseRequest("/auth/v1/user", {
+                        accessToken: result.data.access_token
+                    });
+                    if (!verified.response.ok || !verified.data?.id) {
+                        clearSessionCookies(res);
+                        return res.redirect("/?auth=verification-error");
+                    }
+                    const grant = recoveryGrants.issue(verified.data.id, true);
+                    res.cookie(RECOVERY_COOKIE, grant, { ...cookieOptions(), maxAge: 10 * 60_000 });
+                }
             } else if (type === "recovery") {
                 return res.redirect("/?auth=verification-error");
             }
@@ -613,6 +649,13 @@ function mountAuthRoutes(app) {
 
     app.get("/api/auth/session", authenticate, (req, res) => {
         res.json({ user: req.user });
+    });
+
+    app.get("/api/auth/recovery-state", authenticate, (req, res) => {
+        if (!recoveryGrants.get(readCookie(req, RECOVERY_COOKIE), req.user.id)) {
+            return res.status(403).json({ error: "This recovery link is no longer valid. Request a new one." });
+        }
+        return res.json({ user: req.user });
     });
 
     app.put(
@@ -654,6 +697,7 @@ function mountAuthRoutes(app) {
         "/api/auth/password",
         requireSameOrigin,
         authenticate,
+        requireAccountMatch,
         async (req, res) => {
             const password = req.body?.password;
             if (
@@ -666,6 +710,12 @@ function mountAuthRoutes(app) {
                 });
             }
 
+            const grant = readCookie(req, RECOVERY_COOKIE);
+            if (!recoveryGrants.consume(grant, req.user.id)) {
+                clearRecoveryCookie(res);
+                return res.status(403).json({ error: "This recovery authorization expired or belongs to another account. Request a new reset link." });
+            }
+            clearRecoveryCookie(res);
             try {
                 const result = await supabaseRequest("/auth/v1/user", {
                     method: "PUT",
@@ -688,8 +738,8 @@ function mountAuthRoutes(app) {
         }
     );
 
-    app.post("/api/auth/logout", requireSameOrigin, async (req, res) => {
-        const accessToken = readCookie(req, SESSION_COOKIE);
+    app.post("/api/auth/logout", requireSameOrigin, authenticate, requireAccountMatch, async (req, res) => {
+        const accessToken = req.authAccessToken;
         let providerError = null;
 
         if (accessToken) {
@@ -759,37 +809,24 @@ function mountAuthRoutes(app) {
             if (
                 !Array.isArray(sessions) ||
                 sessions.length > MAX_SAVED_SESSIONS ||
-                !sessions.every(isValidSavedSession)
+                !Number.isSafeInteger(req.body?.generation) || req.body.generation < 0
             ) {
-                return res.status(400).json({
-                    error: "The session data is invalid or exceeds the migration limit."
-                });
+                return res.status(400).json({ error: "A valid history generation and report batch are required. Reload the page." });
             }
-
-            if (!sessions.length) return res.json({ imported: 0 });
-
-            const rows = sessions.map(session => ({
-                id: session.id,
-                user_id: req.user.id,
-                mode: session.type,
-                category: session.category,
-                job_role: session.jobRole,
-                experience_level: session.experienceLevel,
-                completed_at: session.completedAt,
-                duration_seconds: session.durationSeconds,
-                answers: session.answers,
-                score: session.score,
-                evaluation: session.evaluation
-            }));
+            const normalized = sessions.map(s => req.body.legacy === true && s && typeof s === "object"
+                ? { ...s, id: legacyReportId(req.user.id, s.id) } : s);
+            const accepted = normalized.filter(isValidSavedSession).filter(s => Number.isSafeInteger(s.durationSeconds));
+            const valid = accepted.map(({ id, type, category, jobRole, experienceLevel, completedAt, durationSeconds, answers, score, evaluation }) =>
+                ({ id, type, category, jobRole, experienceLevel, completedAt, durationSeconds, answers, score, evaluation }));
+            const invalid = normalized.filter(s => !accepted.includes(s)).map(s => ({ id: typeof s?.id === "string" ? s.id : null, reason: "invalid" }));
 
             try {
                 const result = await supabaseRequest(
-                    "/rest/v1/interview_sessions?on_conflict=id",
+                    "/rest/v1/rpc/intervai_sync_history",
                     {
                         method: "POST",
                         accessToken: req.authAccessToken,
-                        body: rows,
-                        prefer: "resolution=ignore-duplicates,return=representation"
+                        body: { p_generation: req.body.generation, p_sessions: valid }
                     }
                 );
                 if (!result.response.ok) {
@@ -797,9 +834,8 @@ function mountAuthRoutes(app) {
                         error: "Local records were preserved, but cloud migration did not complete."
                     });
                 }
-                return res.json({
-                    imported: Array.isArray(result.data) ? result.data.length : 0
-                });
+                if (result.data?.stale) return res.status(409).json({ error: "Account history changed. Reload before importing.", generation: result.data.generation });
+                return res.json({ generation: result.data.generation, imported: result.data.imported || [], skipped: [...invalid, ...(result.data.skipped || [])] });
             } catch (error) {
                 return authFailure(
                     res,
@@ -810,6 +846,16 @@ function mountAuthRoutes(app) {
         }
     );
 
+    app.get("/api/data/history-state", authenticate, requireAccountMatch, async (req, res) => {
+        try {
+            const result = await supabaseRequest("/rest/v1/rpc/intervai_history_state", {
+                method: "POST", accessToken: req.authAccessToken, body: {}
+            });
+            if (!result.response.ok || !Number.isSafeInteger(result.data)) return res.status(503).json({ error: "History coordination is unavailable. Apply the history integrity migration to the test project." });
+            return res.json({ generation: result.data });
+        } catch (error) { return authFailure(res, error, "History coordination is unavailable."); }
+    });
+
     app.delete(
         "/api/data/sessions",
         requireSameOrigin,
@@ -818,11 +864,11 @@ function mountAuthRoutes(app) {
         async (req, res) => {
             try {
                 const result = await supabaseRequest(
-                    `/rest/v1/interview_sessions?user_id=eq.${encodeURIComponent(req.user.id)}`,
+                    "/rest/v1/rpc/intervai_delete_history",
                     {
-                        method: "DELETE",
+                        method: "POST",
                         accessToken: req.authAccessToken,
-                        prefer: "return=minimal"
+                        body: {}
                     }
                 );
                 if (!result.response.ok) {
@@ -830,7 +876,7 @@ function mountAuthRoutes(app) {
                         error: "Cloud interview history could not be deleted."
                     });
                 }
-                return res.status(204).end();
+                return res.json({ generation: result.data });
             } catch (error) {
                 return authFailure(res, error, "Cloud interview history could not be deleted.");
             }
@@ -947,6 +993,7 @@ function mountAuthRoutes(app) {
 
 module.exports = {
     authenticate,
+    legacyReportId,
     mountAuthRoutes,
     requireSameOrigin,
     requireAccountMatch,

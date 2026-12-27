@@ -73,6 +73,8 @@ let interviewFinished = false;
 let currentFollowUpCount = 0;
 let interviewSessionId = null;
 let interviewSessionStartedAt = null;
+let interviewToken = null;
+let interviewStep = 0;
 let activeSessionMode = null;
 let activeDraftAnswer = "";
 let onboardingComplete = false;
@@ -520,7 +522,9 @@ function persistActiveSession() {
             questionNumber: currentQuestion,
             followUpCount: currentFollowUpCount,
             finished: interviewFinished,
-            history: interviewHistory
+            history: interviewHistory,
+            interviewToken,
+            interviewStep
         };
 
     if (!isValidActiveSession(active)) return;
@@ -711,6 +715,26 @@ function resumeStoredSession(active) {
         currentFollowUpCount = active.followUpCount;
         interviewFinished = active.finished;
         interviewHistory = active.history;
+        interviewToken = active.interviewToken || null;
+        interviewStep = Number.isInteger(active.interviewStep) ? active.interviewStep : 0;
+        if (!interviewToken) {
+            const stage = document.getElementById("interview-stage");
+            const placeholder = stage?.querySelector(".stage-placeholder");
+            if (placeholder) placeholder.hidden = true;
+            if (stage && questionBox.parentElement !== stage) stage.appendChild(questionBox);
+            questionBox.style.display = "block";
+            window.intervaiShowScreen?.("interview");
+            questionBox.textContent = "This older interview cannot be verified. Your saved draft remains in browser storage. Copy it before starting a new interview.";
+            const draft = document.createElement("textarea");
+            draft.value = active.draftAnswer || "";
+            draft.readOnly = true;
+            const restart = document.createElement("button");
+            restart.type = "button";
+            restart.textContent = "Start a new interview";
+            restart.addEventListener("click", () => interviewButtons[0]?.click());
+            questionBox.append(draft, restart);
+            return;
+        }
         const lastMessage = interviewHistory[interviewHistory.length - 1];
         displayInterviewerMessage(lastMessage.content);
 
@@ -992,6 +1016,8 @@ function renderLocalInsights() {
         (sum, item) => sum + item.answers.length,
         0
     );
+    const experiencePoints = storedSessions.reduce((sum, item) =>
+        sum + item.answers.length * 10 + (item.type === "interview" ? 25 : 0), 0);
     const completedDays = new Set(storedSessions.map(session =>
         new Date(session.completedAt).toDateString()
     ));
@@ -1035,7 +1061,7 @@ function renderLocalInsights() {
             <option value="7" ${rangeDays === 7 ? "selected" : ""}>Last 7 days</option>
             <option value="30" ${rangeDays === 30 ? "selected" : ""}>Last 30 days</option>
         </select>
-        <p>${storedSessions.length} completed sessions · ${completedAnswers} reviewed answers</p>
+        <p>${storedSessions.length} completed sessions · ${completedAnswers} reviewed answers · ${experiencePoints} XP</p>
         <p>Daily goal: ${todaySessions ? "1 / 1 session completed today" : "0 / 1 sessions today"} · Current streak: ${streak} ${streak === 1 ? "day" : "days"}</p>
         <p>${averageScore === null
             ? `No scored sessions in the last ${rangeDays} days. Complete an evaluated session to see a trend.`
@@ -1132,8 +1158,8 @@ function renderLocalActivity() {
                         : `Score: ${session.score.toFixed(1)} / 10`} · ${session.answers.length} answers</p>
                 </div>
                 <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                    <button class="btn btn-outline" type="button" data-session-action="view" data-session-id="${escapeHTML(session.id)}" aria-label="View ${session.type} report from ${escapeHTML(formatSessionDate(session.completedAt))}">View report</button>
-                    <button class="btn btn-outline" type="button" data-session-action="download" data-session-id="${escapeHTML(session.id)}">Download</button>
+                    <button class="btn btn-outline" type="button" data-session-action="view" data-session-id="${escapeAttribute(session.id)}" aria-label="View ${session.type} report from ${escapeAttribute(formatSessionDate(session.completedAt))}">View report</button>
+                    <button class="btn btn-outline" type="button" data-session-action="download" data-session-id="${escapeAttribute(session.id)}">Download</button>
                 </div>
             </article>
         `).join("");
@@ -1162,37 +1188,7 @@ function renderLocalActivity() {
 }
 
 function clearLocalData() {
-    if (!window.confirm(
-        "Clear saved activity, preferences, drafts, and chat from this browser? This cannot be undone. An active session will continue in this tab, but its saved recovery draft will be removed."
-    )) {
-        return;
-    }
-
-    const storage = getLocalStorage();
-    if (storage) {
-        try {
-            [
-                SESSION_HISTORY_KEY,
-                PREFERENCES_KEY,
-                CHAT_HISTORY_KEY,
-                ACTIVE_SESSION_KEY
-            ].forEach(key => storage.removeItem(key));
-            storageStatusMessage = "";
-        } catch (error) {
-            storageStatusMessage =
-                "Some local data could not be cleared by this browser.";
-        }
-    }
-
-    storedSessions = window.intervaiRemoteSessions
-        ? window.intervaiRemoteSessions.slice()
-        : [];
-    storedChat = [];
-    storageDataCorrupt = false;
-    chatDataCorrupt = false;
-    preferencesDataCorrupt = false;
-    renderLocalActivity();
-    renderChatMessages();
+    window.intervaiAuth?.clearBrowserData();
 }
 
 function renderChatMessages() {
@@ -1403,6 +1399,10 @@ function mountChatBuddy() {
 // ==========================================
 // HELPER FUNCTION
 // ==========================================
+
+function escapeAttribute(text) {
+    return window.intervaiSafety.escapeAttribute(text);
+}
 
 function escapeHTML(text) {
 
@@ -2858,125 +2858,14 @@ async function evaluatePracticeAnswer() {
                 "Connected. Waiting for the first AI response...";
         }
 
-        const reader = response.body.getReader();
-
-        const decoder = new TextDecoder();
-
-        let buffer = "";
-        let evaluation = "";
-        let finished = false;
-
-        function processEvent(eventBlock) {
-
-            const lines = eventBlock.split(/\r?\n/);
-
-            let eventName = "message";
-
-            const dataLines = [];
-
-            for (const line of lines) {
-
-                if (line.startsWith("event:")) {
-                    eventName = line.slice(6).trim();
-                }
-
-                if (line.startsWith("data:")) {
-                    dataLines.push(line.slice(5).trim());
-                }
-
+        const evaluation = await window.intervaiSafety.readEvaluationStream(response.body.getReader(), text => {
+            if (!isCurrentSession(sessionId)) throw new DOMException("Session changed.", "AbortError");
+            if (firstTokenTime === null) {
+                firstTokenTime = performance.now() - evaluationStartTime;
+                if (statusBox) statusBox.textContent = "AI is generating your feedback...";
             }
-
-            if (dataLines.length === 0) return;
-
-            const eventData = dataLines.join("\n");
-
-            if (eventName === "error") {
-
-                let message = "Streaming evaluation failed.";
-
-                try {
-                    message = JSON.parse(eventData).error || message;
-                } catch {}
-
-                throw new Error(message);
-
-            }
-
-            if (eventData === "[DONE]") {
-
-                finished = true;
-
-                return;
-
-            }
-
-            const parsed = JSON.parse(eventData);
-
-            if (parsed.error) {
-                throw new Error(parsed.error);
-            }
-
-            if (parsed.token) {
-
-                if (firstTokenTime === null) {
-
-                    firstTokenTime =
-                        performance.now() - evaluationStartTime;
-
-                    console.log(
-                        "Frontend AI First Token Time:",
-                        Math.round(firstTokenTime),
-                        "ms"
-                    );
-
-                    if (statusBox) {
-                        statusBox.textContent =
-                            "AI is generating your feedback...";
-                    }
-
-                }
-
-                evaluation += parsed.token;
-
-                streamingBox.textContent = evaluation;
-
-            }
-
-        }
-
-        while (!finished) {
-
-            const { value, done } = await reader.read();
-
-            if (!isCurrentSession(sessionId)) return;
-
-            if (done) break;
-
-            buffer += decoder.decode(value, { stream: true });
-
-            const events = buffer.split(/\r?\n\r?\n/);
-
-            buffer = events.pop() || "";
-
-            for (const eventBlock of events) {
-
-                processEvent(eventBlock);
-
-                if (finished) break;
-
-            }
-
-        }
-
-        buffer += decoder.decode();
-
-        if (!finished && buffer.trim()) {
-            processEvent(buffer);
-        }
-
-        if (!evaluation.trim()) {
-            throw new Error("No evaluation received from AI.");
-        }
+            streamingBox.textContent = text;
+        });
 
         if (!isCurrentSession(sessionId)) return;
 
@@ -3370,6 +3259,8 @@ if (interviewButtons.length) {
         currentQuestion = 1;
 
         interviewHistory = [];
+        interviewToken = null;
+        interviewStep = 0;
 
         interviewFinished = false;
         interviewSessionId = createRecordId();
@@ -3467,6 +3358,9 @@ async function startAIInterview(sessionId = activeSessionId) {
         // INITIALISE QUESTION AND FOLLOW-UP COUNTER FROM BACKEND
         currentQuestion = data.questionNumber ?? 1;
         currentFollowUpCount = data.followUpCount ?? 0;
+        interviewToken = data.interviewToken;
+        interviewStep = data.step;
+        activeDraftAnswer = "";
 
         interviewHistory.push({
             role: "interviewer",
@@ -3743,7 +3637,7 @@ async function evaluateCompletedInterview(sessionId = activeSessionId) {
                 category: selectedCategory,
                 jobRole: selectedJobRole,
                 experienceLevel: selectedExperienceLevel,
-                history: interviewHistory
+                interviewToken
             })
 
         });
@@ -3902,7 +3796,8 @@ async function submitInterviewAnswer() {
                 category: selectedCategory,
                 jobRole: selectedJobRole,
                 experienceLevel: selectedExperienceLevel,
-                history: interviewHistory,
+                interviewToken,
+                step: interviewStep,
                 answer: answer,
                 questionNumber: currentQuestion,
 
@@ -3930,6 +3825,9 @@ async function submitInterviewAnswer() {
         if (!data.reply) {
             throw new Error("No interviewer response received.");
         }
+
+        interviewToken = data.interviewToken;
+        interviewStep = data.step;
 
         interviewHistory.push({
             role: "candidate",
@@ -3976,8 +3874,14 @@ async function submitInterviewAnswer() {
             <button id="retry-interview">
                 Try Again
             </button>
+            <p>Copy your answer before starting a new interview if this session has expired.</p>
+            <textarea id="interview-retry-draft" readonly aria-label="Your saved answer"></textarea>
+            <button id="restart-expired-interview" type="button">Start a new interview</button>
 
         `;
+
+        document.getElementById("interview-retry-draft").value = answer;
+        document.getElementById("restart-expired-interview").addEventListener("click", () => interviewButtons[0]?.click());
 
         document.getElementById("retry-interview")
             .addEventListener("click", () => {
