@@ -9,6 +9,13 @@
 // GET HTML ELEMENTS
 // ==========================================
 
+function accountRequestHeaders(json = true) {
+    return {
+        ...(json ? { "Content-Type": "application/json" } : {}),
+        "X-IntervAI-Account": window.intervaiAuth?.getUser()?.id || ""
+    };
+}
+
 const startButtons = document.querySelectorAll(".start-btn");
 
 const interviewButtons = document.querySelectorAll(".interview-btn");
@@ -66,6 +73,8 @@ let interviewFinished = false;
 let currentFollowUpCount = 0;
 let interviewSessionId = null;
 let interviewSessionStartedAt = null;
+let interviewToken = null;
+let interviewStep = 0;
 let activeSessionMode = null;
 let activeDraftAnswer = "";
 let onboardingComplete = false;
@@ -78,7 +87,6 @@ const SESSION_HISTORY_KEY = "intervai.sessions.v1";
 const PREFERENCES_KEY = "intervai.preferences.v1";
 const CHAT_HISTORY_KEY = "intervai.chat.v1";
 const ACTIVE_SESSION_KEY = "intervai.active-session.v1";
-const MAX_SAVED_SESSIONS = 50;
 
 let storedSessions = [];
 let storedChat = [];
@@ -153,7 +161,7 @@ function isCurrentSession(sessionId) {
 
 function getLocalStorage() {
     try {
-        return window.localStorage;
+        return window.intervaiStorage;
     } catch (error) {
         storageStatusMessage =
             "Browser storage is unavailable. Activity will not persist after this page closes.";
@@ -166,7 +174,12 @@ function createRecordId() {
         return window.crypto.randomUUID();
     }
 
-    return `session-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const bytes = new Uint8Array(16);
+    window.crypto.getRandomValues(bytes);
+    bytes[6] = (bytes[6] & 15) | 64;
+    bytes[8] = (bytes[8] & 63) | 128;
+    const hex = [...bytes].map(value => value.toString(16).padStart(2, "0")).join("");
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
 function isValidSavedAnswer(answer) {
@@ -231,7 +244,6 @@ function readStoredSessions() {
             !parsed ||
             parsed.version !== LOCAL_DATA_VERSION ||
             !Array.isArray(parsed.sessions) ||
-            parsed.sessions.length > MAX_SAVED_SESSIONS ||
             !parsed.sessions.every(isValidSavedSession)
         ) {
             storageDataCorrupt = true;
@@ -268,7 +280,6 @@ function readStoredChat() {
             !parsed ||
             parsed.version !== LOCAL_DATA_VERSION ||
             !Array.isArray(parsed.messages) ||
-            parsed.messages.length > 100 ||
             parsed.messages.some(message =>
                 !message ||
                 !["user", "assistant"].includes(message.role) ||
@@ -303,7 +314,7 @@ function persistStoredChat() {
     try {
         storage.setItem(CHAT_HISTORY_KEY, JSON.stringify({
             version: LOCAL_DATA_VERSION,
-            messages: storedChat.slice(-100)
+            messages: storedChat
         }));
         return true;
     } catch (error) {
@@ -511,7 +522,9 @@ function persistActiveSession() {
             questionNumber: currentQuestion,
             followUpCount: currentFollowUpCount,
             finished: interviewFinished,
-            history: interviewHistory
+            history: interviewHistory,
+            interviewToken,
+            interviewStep
         };
 
     if (!isValidActiveSession(active)) return;
@@ -584,7 +597,7 @@ function showOnboarding() {
         <h2 id="intervai-onboarding-title">Welcome to <span class="onboarding-brand-accent">IntervAI</span></h2>
         <p><strong class="onboarding-mode-label onboarding-practice-label">Practice Mode</strong> gives feedback after each answer. <strong class="onboarding-mode-label onboarding-interview-label">Interview Mode</strong> is a ten-question mock interview with feedback only after it ends.</p>
         <p>You can type or record answers. Audio is sent to this app's server for Whisper transcription; interview answers and career coach messages are sent to Gemini when you request AI responses or evaluation.</p>
-        <p>Completed activity and preferences stay in this browser only. Browser data can be cleared; it is not synchronized to other devices.</p>
+        <p>Completed reports and preferences sync to your account when available. Drafts and chat stay in this browser.</p>
         <label for="onboarding-category">Interview track</label>
         <select id="onboarding-category">
             <option value="HR">HR</option>
@@ -702,6 +715,26 @@ function resumeStoredSession(active) {
         currentFollowUpCount = active.followUpCount;
         interviewFinished = active.finished;
         interviewHistory = active.history;
+        interviewToken = active.interviewToken || null;
+        interviewStep = Number.isInteger(active.interviewStep) ? active.interviewStep : 0;
+        if (!interviewToken) {
+            const stage = document.getElementById("interview-stage");
+            const placeholder = stage?.querySelector(".stage-placeholder");
+            if (placeholder) placeholder.hidden = true;
+            if (stage && questionBox.parentElement !== stage) stage.appendChild(questionBox);
+            questionBox.style.display = "block";
+            window.intervaiShowScreen?.("interview");
+            questionBox.textContent = "This older interview cannot be verified. Your saved draft remains in browser storage. Copy it before starting a new interview.";
+            const draft = document.createElement("textarea");
+            draft.value = active.draftAnswer || "";
+            draft.readOnly = true;
+            const restart = document.createElement("button");
+            restart.type = "button";
+            restart.textContent = "Start a new interview";
+            restart.addEventListener("click", () => interviewButtons[0]?.click());
+            questionBox.append(draft, restart);
+            return;
+        }
         const lastMessage = interviewHistory[interviewHistory.length - 1];
         displayInterviewerMessage(lastMessage.content);
 
@@ -809,11 +842,11 @@ function saveCompletedSession(session) {
         return true;
     }
 
-    const nextSessions = [session, ...storedSessions]
-        .slice(0, MAX_SAVED_SESSIONS);
+    const nextSessions = [session, ...storedSessions];
 
     storedSessions = nextSessions;
-    const locallySaved = persistStoredSessions(storedSessions);
+    const localHistory = readStoredSessions();
+    const locallySaved = persistStoredSessions([session, ...localHistory.filter(item => item.id !== session.id)]);
     renderLocalActivity();
     window.dispatchEvent(new CustomEvent("intervai:session-completed", {
         detail: { session, locallySaved }
@@ -956,7 +989,7 @@ function openSessionReport(session) {
 }
 
 function renderLocalInsights() {
-    const activityCard = document.querySelector(".activity-card");
+    const activityCard = document.getElementById("intervai-analytics-content");
     if (!activityCard) return;
 
     let insights = document.getElementById("intervai-local-insights");
@@ -983,11 +1016,8 @@ function renderLocalInsights() {
         (sum, item) => sum + item.answers.length,
         0
     );
-    const experiencePoints = storedSessions.reduce(
-        (sum, item) => sum + item.answers.length * 10 +
-            (item.type === "interview" ? 25 : 0),
-        0
-    );
+    const experiencePoints = storedSessions.reduce((sum, item) =>
+        sum + item.answers.length * 10 + (item.type === "interview" ? 25 : 0), 0);
     const completedDays = new Set(storedSessions.map(session =>
         new Date(session.completedAt).toDateString()
     ));
@@ -1004,20 +1034,6 @@ function renderLocalInsights() {
     while (completedDays.has(streakDay.toDateString())) {
         streak += 1;
         streakDay.setDate(streakDay.getDate() - 1);
-    }
-    const earnedAchievements = [];
-
-    if (storedSessions.length >= 1) {
-        earnedAchievements.push("First completed session");
-    }
-    if (storedSessions.some(item => item.type === "practice")) {
-        earnedAchievements.push("Five-question practice completed");
-    }
-    if (storedSessions.length >= 3) {
-        earnedAchievements.push("Three sessions completed");
-    }
-    if (scoredSessions.length >= 3 && averageScore >= 8) {
-        earnedAchievements.push("Average score above 8 across three sessions");
     }
     const trackAverages = new Map();
     scoredSessions.forEach(session => {
@@ -1058,9 +1074,6 @@ function renderLocalInsights() {
         <p>${trackBreakdown.length
             ? trackBreakdown.map(escapeHTML).join(" · ")
             : "More completed evaluations are needed for a category breakdown."}</p>
-        <p>${earnedAchievements.length
-            ? `Achievements earned: ${earnedAchievements.map(escapeHTML).join(" · ")}`
-            : "Complete a session to earn your first progress milestone."}</p>
     `;
 
     if (!insights.dataset.analyticsBound) {
@@ -1072,6 +1085,8 @@ function renderLocalInsights() {
         insights.dataset.analyticsBound = "true";
     }
 }
+
+window.intervaiRenderInsights = renderLocalInsights;
 
 function renderLocalActivity() {
     const activityList = document.getElementById("recent-activity-list");
@@ -1133,7 +1148,7 @@ function renderLocalActivity() {
             </div>
         `;
     } else {
-        activityList.innerHTML = storedSessions.slice(0, 10).map(session => `
+        activityList.innerHTML = storedSessions.map(session => `
             <article class="activity-row" style="display:flex;justify-content:space-between;align-items:center;gap:16px;padding:14px 0;border-bottom:1px solid #e8ebf3;">
                 <div>
                     <strong>${session.type === "practice" ? "Practice Mode" : "Interview Mode"} · ${escapeHTML(session.category)}</strong>
@@ -1143,8 +1158,8 @@ function renderLocalActivity() {
                         : `Score: ${session.score.toFixed(1)} / 10`} · ${session.answers.length} answers</p>
                 </div>
                 <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                    <button class="btn btn-outline" type="button" data-session-action="view" data-session-id="${escapeHTML(session.id)}" aria-label="View ${session.type} report from ${escapeHTML(formatSessionDate(session.completedAt))}">View report</button>
-                    <button class="btn btn-outline" type="button" data-session-action="download" data-session-id="${escapeHTML(session.id)}">Download</button>
+                    <button class="btn btn-outline" type="button" data-session-action="view" data-session-id="${escapeAttribute(session.id)}" aria-label="View ${session.type} report from ${escapeAttribute(formatSessionDate(session.completedAt))}">View report</button>
+                    <button class="btn btn-outline" type="button" data-session-action="download" data-session-id="${escapeAttribute(session.id)}">Download</button>
                 </div>
             </article>
         `).join("");
@@ -1173,37 +1188,7 @@ function renderLocalActivity() {
 }
 
 function clearLocalData() {
-    if (!window.confirm(
-        "Clear saved activity, preferences, drafts, and chat from this browser? This cannot be undone. An active session will continue in this tab, but its saved recovery draft will be removed."
-    )) {
-        return;
-    }
-
-    const storage = getLocalStorage();
-    if (storage) {
-        try {
-            [
-                SESSION_HISTORY_KEY,
-                PREFERENCES_KEY,
-                CHAT_HISTORY_KEY,
-                ACTIVE_SESSION_KEY
-            ].forEach(key => storage.removeItem(key));
-            storageStatusMessage = "";
-        } catch (error) {
-            storageStatusMessage =
-                "Some local data could not be cleared by this browser.";
-        }
-    }
-
-    storedSessions = window.intervaiRemoteSessions
-        ? window.intervaiRemoteSessions.slice(0, MAX_SAVED_SESSIONS)
-        : [];
-    storedChat = [];
-    storageDataCorrupt = false;
-    chatDataCorrupt = false;
-    preferencesDataCorrupt = false;
-    renderLocalActivity();
-    renderChatMessages();
+    window.intervaiAuth?.clearBrowserData();
 }
 
 function renderChatMessages() {
@@ -1219,7 +1204,7 @@ function renderChatMessages() {
         return;
     }
 
-    messageList.innerHTML = storedChat.slice(-40).map(message => `
+    messageList.innerHTML = storedChat.map(message => `
         <article style="margin:10px 0;padding:12px 14px;border-radius:12px;max-width:90%;${message.role === "user" ? "margin-left:auto;background:#eef0ff;" : "background:#f6f7fc;"}">
             <strong>${message.role === "user" ? "You" : "AI Career Coach"}</strong>
             <p style="white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0 0;">${escapeHTML(message.content)}</p>
@@ -1300,7 +1285,7 @@ function mountChatBuddy() {
         try {
             const response = await fetch("/api/chat-buddy", {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
+                headers: accountRequestHeaders(),
                 signal: chatAbortController.signal,
                 body: JSON.stringify({
                     message,
@@ -1339,7 +1324,7 @@ function mountChatBuddy() {
                 ...storedChat,
                 { role: "user", content: message, createdAt },
                 { role: "assistant", content: data.reply.trim(), createdAt }
-            ].slice(-100);
+            ];
             persistStoredChat();
             input.value = "";
             renderChatMessages();
@@ -1359,6 +1344,20 @@ function mountChatBuddy() {
             }
         }
     }
+
+    function resetChatView() {
+        chatOperationId += 1;
+        chatAbortController?.abort();
+        chatAbortController = null;
+        sending = false;
+        sendButton.disabled = false;
+        input.value = "";
+        storedChat = [];
+        status.textContent = "";
+        renderChatMessages();
+    }
+    window.addEventListener("intervai:signed-out", resetChatView);
+    window.addEventListener("intervai:local-data-cleared", resetChatView);
 
     sendButton.addEventListener("click", () => sendChatMessage());
     input.addEventListener("keydown", event => {
@@ -1400,6 +1399,10 @@ function mountChatBuddy() {
 // ==========================================
 // HELPER FUNCTION
 // ==========================================
+
+function escapeAttribute(text) {
+    return window.intervaiSafety.escapeAttribute(text);
+}
 
 function escapeHTML(text) {
 
@@ -1479,16 +1482,78 @@ function initializeAuthenticatedWorkspace() {
     offerSessionRecovery();
 }
 
+window.addEventListener("intervai:authenticated", () => {
+    storageDataCorrupt = false;
+    chatDataCorrupt = false;
+    preferencesDataCorrupt = false;
+    storageStatusMessage = "";
+    storedSessions = readStoredSessions();
+    storedChat = readStoredChat();
+    loadPreferences();
+    renderChatMessages();
+});
+window.addEventListener("intervai:signed-out", () => {
+    activeSessionController.abort();
+    activeSessionId += 1;
+    cancelMicrophone();
+    stopSpeaking();
+    if (interviewClockTimer) clearInterval(interviewClockTimer);
+    interviewClockTimer = null;
+    activeSessionMode = null;
+    activeDraftAnswer = "";
+    interviewHistory = [];
+    practiceAnswers = [];
+    practiceEvaluations = [];
+    practiceScores = [];
+    storedSessions = [];
+    storedChat = [];
+    selectedCategory = "";
+    selectedJobRole = "Java Developer";
+    selectedExperienceLevel = "Fresher";
+    onboardingComplete = false;
+    for (const id of ["intervai-onboarding", "intervai-session-recovery"]) {
+        const dialog = document.getElementById(id);
+        if (dialog?.open) dialog.close();
+        dialog?.remove();
+    }
+    const reportDialog = document.getElementById("intervai-session-report-dialog");
+    if (reportDialog?.open) reportDialog.close();
+    reportDialog?.remove();
+    questionBox.replaceChildren();
+    questionBox.style.display = "none";
+    const chatInput = document.getElementById("intervai-chat-input");
+    if (chatInput) chatInput.value = "";
+    sessionRecoveryOffered = false;
+    renderChatMessages();
+});
+window.addEventListener("intervai:local-data-cleared", () => {
+    activeSessionController.abort();
+    activeSessionId += 1;
+    cancelMicrophone();
+    stopSpeaking();
+    if (interviewClockTimer) clearInterval(interviewClockTimer);
+    interviewClockTimer = null;
+    activeSessionMode = null;
+    activeDraftAnswer = "";
+    interviewHistory = [];
+    practiceAnswers = [];
+    practiceEvaluations = [];
+    practiceScores = [];
+    questionBox.replaceChildren();
+    questionBox.style.display = "none";
+    document.querySelectorAll(".stage-placeholder").forEach(element => { element.hidden = false; });
+});
 window.addEventListener("intervai:account-ready", initializeAuthenticatedWorkspace);
 window.addEventListener("intervai:sessions-loaded", event => {
     const accountSessions = event.detail && event.detail.sessions;
     if (!Array.isArray(accountSessions)) return;
     const unique = new Map(accountSessions.map(session => [session.id, session]));
-    storedSessions = [...unique.values()].slice(0, MAX_SAVED_SESSIONS);
+    storedSessions = [...unique.values()];
     renderLocalActivity();
 });
 window.addEventListener("intervai:preferences-loaded", event => {
     const prefs = event.detail || {};
+    if (prefs.category) onboardingComplete = true;
     if (["", "HR", "Technical", "Java"].includes(prefs.category)) {
         selectedCategory = prefs.category;
     }
@@ -1984,6 +2049,7 @@ async function startMicrophone(inputId, buttonId, statusId, cancelButtonId) {
                 const response = await fetch("/api/transcribe", {
                     method: "POST",
                     body: formData,
+                    headers: accountRequestHeaders(false),
                     signal: transcriptionController.signal
                 });
 
@@ -2406,9 +2472,7 @@ async function generatePracticeQuestion(sessionId = activeSessionId) {
 
             method: "POST",
 
-            headers: {
-                "Content-Type": "application/json"
-            },
+            headers: accountRequestHeaders(),
 
             signal: requestSignal,
 
@@ -2756,9 +2820,7 @@ async function evaluatePracticeAnswer() {
 
             method: "POST",
 
-            headers: {
-                "Content-Type": "application/json"
-            },
+            headers: accountRequestHeaders(),
 
             signal: requestSignal,
 
@@ -2796,125 +2858,14 @@ async function evaluatePracticeAnswer() {
                 "Connected. Waiting for the first AI response...";
         }
 
-        const reader = response.body.getReader();
-
-        const decoder = new TextDecoder();
-
-        let buffer = "";
-        let evaluation = "";
-        let finished = false;
-
-        function processEvent(eventBlock) {
-
-            const lines = eventBlock.split(/\r?\n/);
-
-            let eventName = "message";
-
-            const dataLines = [];
-
-            for (const line of lines) {
-
-                if (line.startsWith("event:")) {
-                    eventName = line.slice(6).trim();
-                }
-
-                if (line.startsWith("data:")) {
-                    dataLines.push(line.slice(5).trim());
-                }
-
+        const evaluation = await window.intervaiSafety.readEvaluationStream(response.body.getReader(), text => {
+            if (!isCurrentSession(sessionId)) throw new DOMException("Session changed.", "AbortError");
+            if (firstTokenTime === null) {
+                firstTokenTime = performance.now() - evaluationStartTime;
+                if (statusBox) statusBox.textContent = "AI is generating your feedback...";
             }
-
-            if (dataLines.length === 0) return;
-
-            const eventData = dataLines.join("\n");
-
-            if (eventName === "error") {
-
-                let message = "Streaming evaluation failed.";
-
-                try {
-                    message = JSON.parse(eventData).error || message;
-                } catch {}
-
-                throw new Error(message);
-
-            }
-
-            if (eventData === "[DONE]") {
-
-                finished = true;
-
-                return;
-
-            }
-
-            const parsed = JSON.parse(eventData);
-
-            if (parsed.error) {
-                throw new Error(parsed.error);
-            }
-
-            if (parsed.token) {
-
-                if (firstTokenTime === null) {
-
-                    firstTokenTime =
-                        performance.now() - evaluationStartTime;
-
-                    console.log(
-                        "Frontend AI First Token Time:",
-                        Math.round(firstTokenTime),
-                        "ms"
-                    );
-
-                    if (statusBox) {
-                        statusBox.textContent =
-                            "AI is generating your feedback...";
-                    }
-
-                }
-
-                evaluation += parsed.token;
-
-                streamingBox.textContent = evaluation;
-
-            }
-
-        }
-
-        while (!finished) {
-
-            const { value, done } = await reader.read();
-
-            if (!isCurrentSession(sessionId)) return;
-
-            if (done) break;
-
-            buffer += decoder.decode(value, { stream: true });
-
-            const events = buffer.split(/\r?\n\r?\n/);
-
-            buffer = events.pop() || "";
-
-            for (const eventBlock of events) {
-
-                processEvent(eventBlock);
-
-                if (finished) break;
-
-            }
-
-        }
-
-        buffer += decoder.decode();
-
-        if (!finished && buffer.trim()) {
-            processEvent(buffer);
-        }
-
-        if (!evaluation.trim()) {
-            throw new Error("No evaluation received from AI.");
-        }
+            streamingBox.textContent = text;
+        });
 
         if (!isCurrentSession(sessionId)) return;
 
@@ -3308,6 +3259,8 @@ if (interviewButtons.length) {
         currentQuestion = 1;
 
         interviewHistory = [];
+        interviewToken = null;
+        interviewStep = 0;
 
         interviewFinished = false;
         interviewSessionId = createRecordId();
@@ -3369,9 +3322,7 @@ async function startAIInterview(sessionId = activeSessionId) {
 
             method: "POST",
 
-            headers: {
-                "Content-Type": "application/json"
-            },
+            headers: accountRequestHeaders(),
 
             signal: requestSignal,
 
@@ -3407,6 +3358,9 @@ async function startAIInterview(sessionId = activeSessionId) {
         // INITIALISE QUESTION AND FOLLOW-UP COUNTER FROM BACKEND
         currentQuestion = data.questionNumber ?? 1;
         currentFollowUpCount = data.followUpCount ?? 0;
+        interviewToken = data.interviewToken;
+        interviewStep = data.step;
+        activeDraftAnswer = "";
 
         interviewHistory.push({
             role: "interviewer",
@@ -3675,9 +3629,7 @@ async function evaluateCompletedInterview(sessionId = activeSessionId) {
 
             method: "POST",
 
-            headers: {
-                "Content-Type": "application/json"
-            },
+            headers: accountRequestHeaders(),
 
             signal: activeSessionController.signal,
 
@@ -3685,7 +3637,7 @@ async function evaluateCompletedInterview(sessionId = activeSessionId) {
                 category: selectedCategory,
                 jobRole: selectedJobRole,
                 experienceLevel: selectedExperienceLevel,
-                history: interviewHistory
+                interviewToken
             })
 
         });
@@ -3834,9 +3786,7 @@ async function submitInterviewAnswer() {
 
             method: "POST",
 
-            headers: {
-                "Content-Type": "application/json"
-            },
+            headers: accountRequestHeaders(),
 
             signal: requestSignal,
 
@@ -3846,7 +3796,8 @@ async function submitInterviewAnswer() {
                 category: selectedCategory,
                 jobRole: selectedJobRole,
                 experienceLevel: selectedExperienceLevel,
-                history: interviewHistory,
+                interviewToken,
+                step: interviewStep,
                 answer: answer,
                 questionNumber: currentQuestion,
 
@@ -3874,6 +3825,9 @@ async function submitInterviewAnswer() {
         if (!data.reply) {
             throw new Error("No interviewer response received.");
         }
+
+        interviewToken = data.interviewToken;
+        interviewStep = data.step;
 
         interviewHistory.push({
             role: "candidate",
@@ -3920,8 +3874,14 @@ async function submitInterviewAnswer() {
             <button id="retry-interview">
                 Try Again
             </button>
+            <p>Copy your answer before starting a new interview if this session has expired.</p>
+            <textarea id="interview-retry-draft" readonly aria-label="Your saved answer"></textarea>
+            <button id="restart-expired-interview" type="button">Start a new interview</button>
 
         `;
+
+        document.getElementById("interview-retry-draft").value = answer;
+        document.getElementById("restart-expired-interview").addEventListener("click", () => interviewButtons[0]?.click());
 
         document.getElementById("retry-interview")
             .addEventListener("click", () => {

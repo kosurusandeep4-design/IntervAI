@@ -1,0 +1,21 @@
+import { describe, expect, it } from "vitest";
+import { existsSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+
+const frontend = fileURLToPath(new URL("../frontend/", import.meta.url));
+const html = readFileSync(join(frontend, "index.html"), "utf8");
+
+describe("frontend assets", () => {
+    it("references existing local scripts and styles", () => {
+        const assets = [...html.matchAll(/(?:src|href)="([^"]+\.(?:js|css))"/g)].map(match => match[1]);
+        expect(assets.length).toBeGreaterThan(0);
+        for (const asset of assets) expect(existsSync(join(frontend, asset))).toBe(true);
+        expect(assets.indexOf("storage.js")).toBeLessThan(assets.indexOf("auth.js"));
+    });
+
+    it("uses unique document IDs", () => {
+        const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map(match => match[1]);
+        expect(new Set(ids).size).toBe(ids.length);
+    });
+});

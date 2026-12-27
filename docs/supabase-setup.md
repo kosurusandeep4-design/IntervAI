@@ -46,10 +46,10 @@ The Supabase SQL isolation assertions are in [`../supabase/tests/user_data_rls_t
 
 ## Data behavior and limits
 
-- The browser keeps the existing versioned history, preferences, chat, and active-session keys. Signing in copies valid completed reports to Supabase idempotently; it does not delete the browser copies.
+- Browser records are scoped to the signed-in account. Older unscoped keys remain untouched until the owner explicitly imports them in Settings. Account-scoped completed reports sync to Supabase idempotently, and their browser copies remain available.
 - Account reports and preferences are fetched using the verified user's access token. User IDs supplied by the browser are not used to select account ownership.
 - Account history deletion and browser-local data clearing are separate actions with separate confirmations.
-- Deleting the Supabase account cascades its account-owned rows. Browser-local copies are not silently erased.
+- Deleting the Supabase account cascades its account-owned rows. Browser-local copies are not silently erased. Deleting account history excludes those local copies from automatic re-import.
 - Gemini receives answer text and interview context when the user requests questions, feedback, final evaluation, or a chat response. Whisper receives uploaded recording audio through the app backend for transcription. This app does not directly send the audio file to Gemini.
 - Browser data can disappear when browser storage is cleared or the browser evicts it. It is not automatically synchronized until the user signs in and migration succeeds.
 - This project does not control Supabase, Gemini, SMTP, or transcription-provider retention. Review their current terms; the UI does not claim their data is encrypted, private, or deleted.

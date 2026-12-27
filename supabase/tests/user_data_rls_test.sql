@@ -116,16 +116,16 @@ select throws_ok(
     null,
     'User A cannot insert a session for User B'
 );
-select lives_ok(
+select throws_ok(
     $$update public.interview_sessions
       set evaluation = 'changed by A'
       where user_id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'$$,
-    'User A cannot update User B sessions'
+    '42501', null, 'Direct session updates are denied'
 );
-select lives_ok(
+select throws_ok(
     $$delete from public.interview_sessions
       where user_id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'$$,
-    'User A cannot delete User B sessions'
+    '42501', null, 'Direct session deletion is denied'
 );
 select is(
     (select preferences->>'theme' from public.user_preferences),

@@ -5,7 +5,8 @@
         "intervai.sessions.v1",
         "intervai.preferences.v1",
         "intervai.chat.v1",
-        "intervai.active-session.v1"
+        "intervai.active-session.v1",
+        "intervai.cloud-excluded.v1"
     ];
     const screenTitles = {
         dashboard: "Dashboard",
@@ -26,12 +27,38 @@
             const scored = sessions.filter(item => Number.isFinite(item.score));
             return scored.length >= 3 && scored.reduce((sum, item) => sum + item.score, 0) / scored.length >= 8;
         }],
-        ["three-day-streak", "Consistent practice", "Practice on three consecutive days.", sessions => calculateStreak(sessions) >= 3]
+        ["three-day-streak", "Consistent practice", "Complete sessions on three consecutive days.", sessions => hasThreeDayStreak(sessions)]
     ];
     let activeUser = null;
     let accountPreferences = {};
     let sessions = [];
     let currentScreen = "dashboard";
+    let historyGeneration = null;
+    let historyViewGeneration = 0;
+    const scope = () => window.intervaiScope.capture();
+    const stale = () => new DOMException("Account changed.", "AbortError");
+    const changeKey = "intervai.account-event.v1";
+    function announceChange() {
+        try { localStorage.setItem(changeKey, String(Date.now()) + Math.random()); } catch {}
+    }
+    function observeAccount(id) {
+        try {
+            const key = "intervai.account-observed.v1";
+            const value = id || "signed-out";
+            const previous = localStorage.getItem(key);
+            if (previous !== value) {
+                localStorage.setItem(key, value);
+                if (previous) announceChange();
+            }
+        } catch {}
+    }
+    window.addEventListener("storage", event => {
+        if (event.key === changeKey) {
+            showLogin();
+            setFormStatus("login-status", "Account state changed in another tab. Sign in again to continue.", true);
+        }
+    });
+    function assertCurrent(ticket) { if (!ticket.isCurrent()) throw stale(); }
 
     function byId(id) {
         return document.getElementById(id);
@@ -59,20 +86,25 @@
     }
 
     async function request(path, options = {}) {
+        const ticket = scope();
         let response;
         try {
             response = await fetch(path, {
                 credentials: "same-origin",
+                signal: ticket.signal,
                 ...options,
                 headers: {
                     ...(options.body ? { "Content-Type": "application/json" } : {}),
+                    ...(activeUser ? { "X-IntervAI-Account": activeUser.id } : {}),
                     ...(options.headers || {})
                 }
             });
-        } catch (_error) {
+        } catch (error) {
+            assertCurrent(ticket);
+            if (error.name === "AbortError") throw error;
             throw new Error("Network unavailable. Check your connection and try again.");
         }
-
+        assertCurrent(ticket);
         if (response.status === 204) return null;
         let data;
         try {
@@ -80,6 +112,7 @@
         } catch (_error) {
             throw new Error("The server returned an unreadable response.");
         }
+        assertCurrent(ticket);
         if (!response.ok) {
             if (response.status === 401) {
                 throw new Error(data.error || "Your session has expired. Please sign in again.");
@@ -91,7 +124,7 @@
 
     function localSessions() {
         try {
-            const saved = JSON.parse(localStorage.getItem("intervai.sessions.v1") || "null");
+            const saved = JSON.parse(window.intervaiStorage.getItem("intervai.sessions.v1") || "null");
             if (!saved || saved.version !== 1 || !Array.isArray(saved.sessions)) return [];
             return saved.sessions.filter(isSessionShape);
         } catch (_error) {
@@ -99,19 +132,11 @@
         }
     }
 
-    async function syncLocalSessions(local) {
-        let imported = 0;
-        const batchSize = 10;
-        for (let offset = 0; offset < local.length; offset += batchSize) {
-            const result = await request("/api/data/sessions/sync", {
-                method: "POST",
-                body: JSON.stringify({
-                    sessions: local.slice(offset, offset + batchSize)
-                })
-            });
-            imported += Number(result?.imported) || 0;
-        }
-        return imported;
+    function readLegacyIdMap() {
+        try {
+            const pairs = JSON.parse(window.intervaiStorage.getItem("intervai.legacy-id-map.v1") || "[]");
+            return new Map(Array.isArray(pairs) ? pairs : []);
+        } catch { return new Map(); }
     }
 
     function isSessionShape(session) {
@@ -155,19 +180,50 @@
         byId("settings-email").value = user.email || "";
     }
 
+    function clearWorkspace() {
+        window.intervaiScope.reset();
+        const review = byId("legacy-review-dialog");
+        if (review?.open) review.close();
+        review?.remove();
+        byId("app-shell").hidden = true;
+        window.intervaiAccountReady = false;
+        activeUser = null;
+        window.intervaiStorage.setUser(null);
+        sessions = [];
+        accountPreferences = {};
+        historyGeneration = null;
+        historyViewGeneration += 1;
+        window.intervaiRemoteSessions = [];
+        window.dispatchEvent(new CustomEvent("intervai:signed-out"));
+        window.dispatchEvent(new CustomEvent("intervai:sessions-loaded", { detail: { sessions: [], remoteSessions: [] } }));
+        for (const id of ["sidebar-user-name", "sidebar-user-email", "sidebar-avatar", "dashboard-user-name", "topbar-account-email"]) {
+            byId(id).textContent = "";
+        }
+        byId("history-search").value = "";
+        byId("history-mode-filter").value = "all";
+        renderDashboard();
+        renderAnalytics();
+        renderAchievements();
+        byId("settings-full-name").value = "";
+        byId("settings-email").value = "";
+        byId("app-notice").textContent = "";
+        byId("app-notice").hidden = true;
+        for (const id of ["profile-status", "preferences-status", "sync-status"]) byId(id).textContent = "";
+        document.documentElement.dataset.theme = "light";
+    }
+
     function showApp(user) {
+        clearWorkspace();
+        window.intervaiStorage.setUser(user.id);
+        byId("import-legacy-data").hidden = !(window.intervaiStorage.hasLegacy(LOCAL_KEYS) || localSessions().length);
         setUser(user);
         byId("auth-shell").hidden = true;
-        byId("app-shell").hidden = false;
-        window.intervaiAccountReady = false;
         document.body.classList.add("is-authenticated");
         window.dispatchEvent(new CustomEvent("intervai:authenticated", { detail: { user } }));
     }
 
     function showLogin() {
-        activeUser = null;
-        window.intervaiAccountReady = false;
-        byId("app-shell").hidden = true;
+        clearWorkspace();
         byId("auth-shell").hidden = false;
         document.body.classList.remove("is-authenticated");
         showAuthView("login");
@@ -176,67 +232,51 @@
     function markAccountReady() {
         if (!activeUser) return;
         window.intervaiAccountReady = true;
+        byId("app-shell").hidden = false;
         window.dispatchEvent(new CustomEvent("intervai:account-ready"));
     }
 
-    async function loadAccountData({ migrateLocal = true } = {}) {
-        byId("sync-status").textContent = "Loading account data…";
-        let remoteSessions = [];
-        let accountDataLoaded = false;
+    async function openAccount(user) {
+        observeAccount(user.id);
+        showApp(user);
+        const ticket = scope();
         try {
-            const results = await Promise.all([
-                request("/api/data/sessions"),
-                request("/api/data/preferences")
-            ]);
-            remoteSessions = Array.isArray(results[0].sessions)
-                ? results[0].sessions.filter(isSessionShape)
-                : [];
-            accountPreferences = results[1].preferences || {};
-            accountDataLoaded = true;
+            showScreen("dashboard", false);
+            await loadAccountData();
+            assertCurrent(ticket);
+            markAccountReady();
         } catch (error) {
-            if (error.message.includes("session has expired") ||
-                error.message.includes("Sign in to continue")) {
-                showLogin();
-                setFormStatus("login-status", error.message, true);
-                return;
-            }
-            byId("sync-status").textContent = "Account sync unavailable";
-            notify(`${error.message} Your browser-local records have not been removed.`, true);
+            if (!ticket.isCurrent()) return;
+            showLogin();
+            setFormStatus("login-status", "Account data could not be loaded. Please sign in again. " + error.message, true);
         }
+    }
 
-        const local = localSessions();
-        const localPrefs = readLocalPreferences();
-        const migratePreferences = {};
-        ["category", "jobRole", "experienceLevel", "theme", "language"]
-            .forEach(key => {
-                if (accountPreferences[key] === undefined &&
-                    localPrefs[key] !== undefined) {
-                    migratePreferences[key] = localPrefs[key];
-                }
-            });
-        if (Object.keys(migratePreferences).length) {
-            try {
-                const result = await request("/api/data/preferences", {
-                    method: "PUT",
-                    body: JSON.stringify({
-                        preferences: { ...accountPreferences, ...migratePreferences }
-                    })
-                });
-                accountPreferences = result.preferences || {
-                    ...accountPreferences,
-                    ...migratePreferences
-                };
-            } catch (error) {
-                notify(`${error.message} Your browser preferences remain unchanged.`, true);
-            }
-        }
-        const seen = new Set(remoteSessions.map(item => item.id));
-        const merged = [...remoteSessions];
-        local.forEach(item => {
-            if (!seen.has(item.id)) merged.push(item);
+    async function loadRemoteSessions() {
+        return window.intervaiSafety.loadPages(async offset => {
+            const data = await request(`/api/data/sessions?offset=${offset}`);
+            return data.sessions;
         });
-        merged.sort((left, right) => Date.parse(right.completedAt) - Date.parse(left.completedAt));
-        sessions = merged.slice(0, 50);
+    }
+
+    async function loadAccountData() {
+        const ticket = scope();
+        const viewGeneration = historyViewGeneration;
+        if (!activeUser) throw stale();
+        byId("sync-status").textContent = "Loading account data…";
+        const [remote, prefs, state] = await Promise.all([
+            loadRemoteSessions(), request("/api/data/preferences"), request("/api/data/history-state")
+        ]);
+        assertCurrent(ticket);
+        if (viewGeneration !== historyViewGeneration) throw stale();
+        if (!Number.isSafeInteger(state.generation)) throw new Error("Invalid history state.");
+        historyGeneration = state.generation;
+        accountPreferences = prefs.preferences || {};
+        const remoteSessions = remote.filter(isSessionShape);
+        const seen = new Set(remoteSessions.map(item => item.id));
+        const mappedIds = readLegacyIdMap();
+        sessions = [...remoteSessions, ...localSessions().filter(item => !seen.has(item.id) && !seen.has(mappedIds.get(item.id)))]
+            .sort((a, b) => Date.parse(b.completedAt) - Date.parse(a.completedAt));
         window.intervaiRemoteSessions = remoteSessions;
         window.dispatchEvent(new CustomEvent("intervai:sessions-loaded", {
             detail: { sessions: sessions.slice(), remoteSessions: remoteSessions.slice() }
@@ -245,48 +285,7 @@
         renderDashboard();
         renderAnalytics();
         renderAchievements();
-
-        if (accountDataLoaded) {
-            if (remoteSessions.length || !local.length) {
-                byId("sync-status").textContent = "Account data synced";
-            } else {
-                byId("sync-status").textContent = "Local records ready to migrate";
-            }
-        }
-
-        if (local.length && migrateLocal) {
-            let imported = 0;
-            try {
-                imported = await syncLocalSessions(local);
-                const syncedIds = new Set(remoteSessions.map(item => item.id));
-                const synchronizedSessions = [...remoteSessions];
-                local.forEach(item => {
-                    if (!syncedIds.has(item.id)) synchronizedSessions.push(item);
-                });
-                window.intervaiRemoteSessions = synchronizedSessions;
-                sessions = synchronizedSessions.slice(0, 50);
-                window.dispatchEvent(new CustomEvent("intervai:sessions-loaded", {
-                    detail: {
-                        sessions: sessions.slice(),
-                        remoteSessions: synchronizedSessions.slice()
-                    }
-                }));
-                renderDashboard();
-                renderAnalytics();
-                renderAchievements();
-                byId("sync-status").textContent = imported
-                    ? `${imported} local ${imported === 1 ? "report" : "reports"} copied to account`
-                    : "Account data synced";
-                notify(imported
-                    ? "Browser-local reports were copied to your account. The original browser records remain here."
-                    : "Your browser-local reports were already synchronized.");
-            } catch (error) {
-                byId("sync-status").textContent = imported
-                    ? `${imported} reports copied; migration incomplete`
-                    : "Local reports not migrated";
-                notify(`${error.message} ${imported} report(s) may already be in the account; all original browser records remain available.`, true);
-            }
-        }
+        byId("sync-status").textContent = "Account data loaded";
     }
 
     function applyPreferences() {
@@ -307,7 +306,7 @@
 
     function readLocalPreferences() {
         try {
-            const parsed = JSON.parse(localStorage.getItem("intervai.preferences.v1") || "null");
+            const parsed = JSON.parse(window.intervaiStorage.getItem("intervai.preferences.v1") || "null");
             if (!parsed) return {};
             if (
                 parsed.version !== 1 ||
@@ -333,7 +332,7 @@
     function saveLocalPreferences(prefs) {
         try {
             const existing = readLocalPreferences();
-            localStorage.setItem("intervai.preferences.v1", JSON.stringify({
+            window.intervaiStorage.setItem("intervai.preferences.v1", JSON.stringify({
                 ...existing,
                 version: 1,
                 ...prefs
@@ -423,6 +422,17 @@
         return count;
     }
 
+    function hasThreeDayStreak(items) {
+        const days = new Set(items.map(item => new Date(item.completedAt).toDateString()));
+        return items.some(item => {
+            const day = new Date(item.completedAt);
+            day.setDate(day.getDate() - 1);
+            if (!days.has(day.toDateString())) return false;
+            day.setDate(day.getDate() - 1);
+            return days.has(day.toDateString());
+        });
+    }
+
     function renderAnalytics() {
         const root = byId("intervai-analytics-content");
         if (!root) return;
@@ -474,14 +484,17 @@
         }
         detail.append(heading, list);
         root.append(summary, detail);
+        if (typeof window.intervaiRenderInsights === "function") window.intervaiRenderInsights();
     }
 
     function renderAchievements() {
         const list = byId("achievements-list");
         if (!list) return;
         list.replaceChildren();
+        const earnedCount = achievementDefinitions.filter(([, , , predicate]) => predicate(sessions)).length;
         const xp = sessions.reduce((sum, item) => sum + item.answers.length * 10 + (item.type === "interview" ? 25 : 0), 0);
         byId("achievement-xp").textContent = `${xp} XP`;
+        byId("achievement-milestones").textContent = `${earnedCount} / ${achievementDefinitions.length} milestones earned`;
         const streak = calculateStreak(sessions);
         byId("achievement-streak").textContent = `${streak}-day active streak`;
         achievementDefinitions.forEach(([id, title, description, predicate]) => {
@@ -510,26 +523,34 @@
             screen.classList.toggle("is-visible", active);
         });
         document.querySelectorAll("[data-screen-target]").forEach(button => {
-            button.classList.toggle("is-active", button.dataset.screenTarget === name);
+            const active = button.dataset.screenTarget === name;
+            button.classList.toggle("is-active", active);
+            if (button.classList.contains("nav-item")) {
+                if (active) button.setAttribute("aria-current", "page");
+                else button.removeAttribute("aria-current");
+            }
         });
         byId("screen-title").textContent = screenTitles[name];
         byId("app-shell").classList.remove("mobile-nav-open");
         byId("mobile-menu-button").setAttribute("aria-expanded", "false");
-        if (updateHash && location.hash !== `#${name}`) history.replaceState(null, "", `#${name}`);
+        byId("mobile-nav-scrim").hidden = true;
+        if (updateHash && location.hash !== `#${name}`) history.pushState(null, "", `#${name}`);
     }
 
     function bindNavigation() {
         document.querySelectorAll("[data-screen-target]").forEach(button => {
             button.addEventListener("click", () => showScreen(button.dataset.screenTarget));
         });
-        byId("mobile-menu-button").addEventListener("click", () => {
-            const shell = byId("app-shell");
-            const opened = shell.classList.toggle("mobile-nav-open");
-            byId("mobile-menu-button").setAttribute("aria-expanded", String(opened));
+        window.intervaiSafety.bindMobileNavigation(byId("app-shell"), byId("mobile-menu-button"),
+            byId("mobile-nav-scrim"), window.matchMedia("(max-width: 760px)"));
+        document.addEventListener("keydown", event => {
+            if (event.key === "Escape" && byId("app-shell").classList.contains("mobile-nav-open")) {
+                byId("mobile-nav-scrim").click();
+            }
         });
-        byId("mobile-nav-scrim").addEventListener("click", () => {
-            byId("app-shell").classList.remove("mobile-nav-open");
-            byId("mobile-menu-button").setAttribute("aria-expanded", "false");
+        window.addEventListener("popstate", () => {
+            const name = location.hash.slice(1);
+            showScreen(screenTitles[name] ? name : "dashboard", false);
         });
         const requested = location.hash.slice(1);
         if (screenTitles[requested]) showScreen(requested, false);
@@ -542,13 +563,16 @@
             setFormStatus(statusId, "");
             const submit = form.querySelector('[type="submit"]');
             submit.disabled = true;
+            const ticket = scope();
             try {
                 const data = await request(endpoint, {
                     method: "POST",
                     body: JSON.stringify(getBody(new FormData(form)))
                 });
+                assertCurrent(ticket);
                 await onSuccess(data);
             } catch (error) {
+                if (!ticket.isCurrent()) return;
                 setFormStatus(statusId, error.message, true);
             } finally {
                 submit.disabled = false;
@@ -571,12 +595,10 @@
         });
         handleAuthForm("login-form", "login-status", "/api/auth/login", form => ({
             email: form.get("email"),
-            password: form.get("password")
+            password: form.get("password"),
+            remember: byId("remember-session").checked
         }), async data => {
-            showApp(data.user);
-            showScreen("dashboard");
-            await loadAccountData();
-            markAccountReady();
+            await openAccount(data.user);
         });
         handleAuthForm("signup-form", "signup-status", "/api/auth/signup", form => {
             if (form.get("password") !== form.get("confirmPassword")) {
@@ -591,9 +613,7 @@
             if (!data.requiresEmailVerification) {
                 const session = await request("/api/auth/session");
                 if (session?.user) {
-                    showApp(session.user);
-                    await loadAccountData();
-                    markAccountReady();
+                    await openAccount(session.user);
                     return;
                 }
             }
@@ -620,17 +640,26 @@
             }
             const button = form.querySelector('[type="submit"]');
             button.disabled = true;
+            const ticket = scope();
             try {
                 await request("/api/auth/password", {
                     method: "POST",
                     body: JSON.stringify({ password })
                 });
-                setFormStatus("reset-status", "Password updated. You can now sign in.");
-                setTimeout(() => {
-                    history.replaceState(null, "", "/");
-                    showAuthView("login");
-                }, 1200);
+                assertCurrent(ticket);
+                let logoutWarning = "";
+                try {
+                    await request("/api/auth/logout", { method: "POST" });
+                } catch {
+                    logoutWarning = " Sign out of any remaining session before continuing.";
+                }
+                assertCurrent(ticket);
+                history.replaceState(null, "", "/");
+                observeAccount(null);
+                showLogin();
+                setFormStatus("login-status", "Password updated. You can now sign in." + logoutWarning);
             } catch (error) {
+                if (!ticket.isCurrent()) return;
                 setFormStatus("reset-status", error.message, true);
             } finally {
                 button.disabled = false;
@@ -640,7 +669,7 @@
         const params = new URLSearchParams(location.search);
         const authMessage = params.get("auth");
         if (location.pathname === "/reset-password") {
-            showAuthView("reset");
+            showAuthView("login");
         } else if (authMessage === "verification-error") {
             setFormStatus("login-status", "The verification link is invalid or expired. Request a new one and try again.", true);
             history.replaceState(null, "", "/");
@@ -654,14 +683,17 @@
         byId("profile-form").addEventListener("submit", async event => {
             event.preventDefault();
             setFormStatus("profile-status", "");
+            const ticket = scope();
             try {
                 const data = await request("/api/auth/profile", {
                     method: "PUT",
                     body: JSON.stringify({ fullName: byId("settings-full-name").value })
                 });
+                assertCurrent(ticket);
                 setUser(data.user);
                 setFormStatus("profile-status", "Profile updated.");
             } catch (error) {
+                if (!ticket.isCurrent()) return;
                 setFormStatus("profile-status", error.message, true);
             }
         });
@@ -674,42 +706,59 @@
                 theme: byId("theme-preference").value,
                 language: byId("language-preference").value
             };
+            const ticket = scope();
             saveLocalPreferences(prefs);
             try {
                 await request("/api/data/preferences", {
                     method: "PUT",
                     body: JSON.stringify({ preferences: prefs })
                 });
+                assertCurrent(ticket);
                 accountPreferences = prefs;
                 byId("preferences-status").textContent = "Preferences saved to your account and this browser.";
                 document.documentElement.dataset.theme = prefs.theme;
             } catch (error) {
+                if (!ticket.isCurrent()) return;
                 setFormStatus("preferences-status", `${error.message} Preferences remain in this browser.`, true);
             }
         });
 
+        byId("import-legacy-data").addEventListener("click", reviewLegacyData);
+
         byId("delete-cloud-history").addEventListener("click", async () => {
-            if (!window.confirm("Delete all interview reports from your account? Browser-local copies are not removed.")) return;
+            if (!window.confirm("Delete all account reports across devices? Local copies remain and deleted reports cannot be automatically restored.")) return;
+            const ticket = scope();
+            historyViewGeneration += 1;
             try {
-                await request("/api/data/sessions", { method: "DELETE" });
-                const local = localSessions();
-                sessions = local;
-                window.dispatchEvent(new CustomEvent("intervai:sessions-loaded", {
-                    detail: { sessions: sessions.slice(), remoteSessions: [] }
-                }));
-                renderDashboard();
-                renderAnalytics();
-                renderAchievements();
-                notify("Account interview history deleted. Browser-local copies remain.");
+                const result = await request("/api/data/sessions", { method: "DELETE" });
+                assertCurrent(ticket);
+                historyGeneration = result.generation;
+                await loadAccountData();
+                assertCurrent(ticket);
+                notify("Account history deleted. Browser-local copies remain.");
             } catch (error) {
-                notify(error.message, true);
+                if (ticket.isCurrent()) notify(error.message, true);
             }
         });
 
-        byId("clear-local-data-settings").addEventListener("click", () => {
+        byId("clear-local-data-settings").addEventListener("click", clearBrowserData);
+        byId("clear-legacy-data").addEventListener("click", () => {
+            if (!window.confirm("Permanently delete all unscoped legacy records from this browser? They may belong to other accounts. This cannot be undone.")) return;
+            try {
+                announceChange();
+                window.intervaiStorage.removeLegacy(LOCAL_KEYS);
+                byId("import-legacy-data").hidden = !localSessions().length;
+                notify("Legacy browser records removed. Account data remains unchanged.");
+            } catch { notify("Some legacy records could not be removed.", true); }
+        });
+
+        function clearBrowserData() {
             if (!window.confirm("Clear browser-local reports, preferences, chat, and unfinished drafts? Account data will not be deleted.")) return;
             try {
-                LOCAL_KEYS.forEach(key => localStorage.removeItem(key));
+                announceChange();
+                LOCAL_KEYS.forEach(key => window.intervaiStorage.removeItem(key));
+                window.intervaiStorage.removeItem("intervai.legacy-id-map.v1");
+                window.dispatchEvent(new CustomEvent("intervai:local-data-cleared"));
                 sessions = window.intervaiRemoteSessions || [];
                 window.dispatchEvent(new CustomEvent("intervai:sessions-loaded", {
                     detail: { sessions: sessions.slice(), remoteSessions: sessions.slice() }
@@ -721,26 +770,34 @@
             } catch (_error) {
                 notify("Browser storage could not be cleared.", true);
             }
-        });
+        }
 
         byId("delete-account").addEventListener("click", async () => {
             if (window.prompt("Type DELETE to permanently delete your account and account-stored data.") !== "DELETE") return;
+            const ticket = scope();
             try {
                 await request("/api/auth/account", { method: "DELETE" });
+                assertCurrent(ticket);
+                observeAccount(null);
                 showLogin();
                 notify("Account deletion was requested successfully.");
             } catch (error) {
+                if (!ticket.isCurrent()) return;
                 notify(error.message, true);
             }
         });
 
         byId("logout-button").addEventListener("click", async () => {
+            const ticket = scope();
             try {
                 await request("/api/auth/logout", { method: "POST" });
+                assertCurrent(ticket);
+                observeAccount(null);
                 showLogin();
             } catch (error) {
+                if (!ticket.isCurrent()) return;
                 notify(error.message, true);
-                if (error.message.includes("cookies were cleared")) showLogin();
+                if (error.message.includes("cookies were cleared")) { observeAccount(null); showLogin(); }
             }
         });
     }
@@ -762,23 +819,136 @@
     async function saveCompletedSessionToAccount(event) {
         const session = event.detail?.session;
         if (!activeUser || !isSessionShape(session)) return;
-
+        const ticket = scope();
         try {
             const result = await request("/api/data/sessions/sync", {
                 method: "POST",
-                body: JSON.stringify({ sessions: [session] })
+                body: JSON.stringify({ generation: historyGeneration, sessions: [session] })
             });
-            await loadAccountData({ migrateLocal: false });
-            notify(result?.imported
-                ? "Completed report saved to your account."
-                : "This completed report is already saved to your account.");
+            assertCurrent(ticket);
+            await loadAccountData();
+            assertCurrent(ticket);
+            notify(result.imported.length ? "Completed report saved to your account." :
+                "Report was not imported. It remains in this browser.");
         } catch (error) {
-            const locallySaved = event.detail?.locallySaved ||
-                localSessions().some(item => item.id === session.id);
-            notify(locallySaved
-                ? `The report could not be saved to your account: ${error.message} Browser-local data remains available.`
-                : `The report could not be saved to your account or this browser: ${error.message}`, true);
+            if (!ticket.isCurrent() || error.name === "AbortError") return;
+            notify("Account save failed. Your local report remains available for review and retry. " + error.message, true);
+            byId("import-legacy-data").hidden = false;
         }
+    }
+
+    async function reviewLegacyData() {
+        const ticket = scope();
+        if (!activeUser) return;
+        const dialog = document.createElement("dialog");
+        dialog.id = "legacy-review-dialog";
+        const heading = document.createElement("h2");
+        heading.textContent = "Review browser records";
+        const help = document.createElement("p");
+        help.textContent = "Shared browser records may belong to someone else. Select only records you own. Originals are never changed.";
+        dialog.append(heading, help);
+        const entries = [];
+        function read(raw) { try { return JSON.parse(raw || "null"); } catch { return null; } }
+        function add(label, value, kind, source) {
+            const row = document.createElement("div");
+            const labelEl = document.createElement("label");
+            const check = document.createElement("input");
+            check.type = "checkbox";
+            labelEl.append(check, document.createTextNode(" " + label));
+            const details = document.createElement("details");
+            const summary = document.createElement("summary");
+            summary.textContent = "Review contents";
+            const preview = document.createElement("pre");
+            preview.style.whiteSpace = "pre-wrap";
+            preview.textContent = JSON.stringify(value, null, 2);
+            details.append(summary, preview);
+            row.append(labelEl, details);
+            dialog.append(row);
+            entries.push({ check, value, kind, source, label });
+        }
+        const legacy = read(window.intervaiStorage.readLegacy("intervai.sessions.v1"));
+        const scoped = localSessions();
+        for (const [source, reports] of [["Legacy", legacy?.sessions], ["Account browser", scoped]]) {
+            if (Array.isArray(reports)) reports.forEach((report, index) => add(source + " report " + (index + 1), report, "report", source));
+        }
+        const chat = read(window.intervaiStorage.readLegacy("intervai.chat.v1"));
+        if (Array.isArray(chat?.messages)) chat.messages.forEach((message, index) => add("Legacy chat message " + (index + 1), message, "chat"));
+        for (const [key, label] of [["intervai.preferences.v1", "preferences"], ["intervai.active-session.v1", "unfinished draft"]]) {
+            const value = read(window.intervaiStorage.readLegacy(key));
+            if (value) add("Legacy " + label, value, key);
+        }
+        const status = document.createElement("p");
+        status.setAttribute("role", "status");
+        const submit = document.createElement("button");
+        submit.type = "button";
+        submit.textContent = "Import selected records";
+        const close = document.createElement("button");
+        close.type = "button";
+        close.textContent = "Close";
+        close.onclick = () => dialog.close();
+        dialog.addEventListener("close", () => dialog.remove(), { once: true });
+        submit.onclick = async () => {
+            if (!ticket.isCurrent()) return dialog.close();
+            submit.disabled = true;
+            const results = [];
+            for (const entry of entries.filter(e => e.check.checked)) {
+                if (!ticket.isCurrent()) break;
+                try {
+                    if (entry.kind === "report") {
+                        const result = await request("/api/data/sessions/sync", { method: "POST",
+                            body: JSON.stringify({ generation: historyGeneration, legacy: true, sessions: [entry.value] }) });
+                        assertCurrent(ticket);
+                        const mappedId = result.imported[0] || (result.skipped[0]?.reason === "exists" ? result.skipped[0].id : null);
+                        if (entry.source === "Account browser" && typeof entry.value?.id === "string" && mappedId) {
+                            const ids = readLegacyIdMap();
+                            ids.set(entry.value.id, mappedId);
+                            try { window.intervaiStorage.setItem("intervai.legacy-id-map.v1", JSON.stringify([...ids])); } catch {}
+                        }
+                        results.push(entry.label + (result.imported.length ? " imported" : " skipped (" + (result.skipped[0]?.reason || "invalid") + ")"));
+                    } else if (entry.kind === "chat") {
+                        const key = "intervai.chat.v1";
+                        const existing = read(window.intervaiStorage.getItem(key)) || { version: 1, messages: [] };
+                        const m = entry.value;
+                        if (!m || !["user", "assistant"].includes(m.role) || typeof m.content !== "string" ||
+                            !m.content.trim() || m.content.length > 4000 || !Number.isFinite(Date.parse(m.createdAt)) ||
+                            !Array.isArray(existing.messages) || existing.messages.some(x => JSON.stringify(x) === JSON.stringify(m))) {
+                            results.push(entry.label + " skipped");
+                        } else {
+                            existing.messages.push(m);
+                            window.intervaiStorage.setItem(key, JSON.stringify(existing));
+                            results.push(entry.label + " imported locally");
+                        }
+                    } else if (window.intervaiStorage.getItem(entry.kind) !== null) {
+                        results.push(entry.label + " skipped because an account copy exists");
+                    } else if (entry.kind === "intervai.active-session.v1" && !window.isValidActiveSession?.(entry.value)) {
+                        results.push(entry.label + " needs review because the draft is invalid");
+                    } else if (entry.kind === "intervai.preferences.v1" && !validLegacyPreferences(entry.value)) {
+                        results.push(entry.label + " needs review because the preferences are invalid");
+                    } else {
+                        window.intervaiStorage.setItem(entry.kind, JSON.stringify(entry.value));
+                        results.push(entry.label + " copied locally for validation");
+                    }
+                } catch (error) { results.push(entry.label + " needs review: " + error.message); }
+            }
+            if (!ticket.isCurrent()) return dialog.close();
+            status.textContent = results.join("\n") || "No records selected.";
+            status.style.whiteSpace = "pre-wrap";
+            submit.disabled = false;
+            await loadAccountData().catch(() => {});
+            if (ticket.isCurrent()) window.dispatchEvent(new CustomEvent("intervai:authenticated", { detail: { user: activeUser } }));
+        };
+        dialog.append(status, submit, close);
+        document.body.append(dialog);
+        dialog.showModal();
+    }
+
+    function validLegacyPreferences(p) {
+        return p?.version === 1 && typeof p.onboardingComplete === "boolean" &&
+            ["", "HR", "Technical", "Java"].includes(p.category) &&
+            ["Java Developer", "Frontend Developer", "Backend Developer", "Data Analyst", "Full Stack Developer"].includes(p.jobRole) &&
+            ["Fresher", "Intermediate", "Experienced"].includes(p.experienceLevel) &&
+            (p.theme === undefined || ["light", "dark", "system"].includes(p.theme)) &&
+            (p.language === undefined || ["en", "en-IN"].includes(p.language));
     }
 
     async function initialize() {
@@ -788,15 +958,28 @@
         bindHistoryFilters();
         window.addEventListener("intervai:session-completed", saveCompletedSessionToAccount);
 
+        const ticket = scope();
         try {
             const result = await request("/api/auth/session");
+            assertCurrent(ticket);
             if (!result?.user) throw new Error("Sign in to continue.");
-            showApp(result.user);
-            showScreen(screenTitles[currentScreen] ? currentScreen : "dashboard", false);
-            await loadAccountData();
-            markAccountReady();
+            if (location.pathname === "/reset-password") {
+                const recovery = await request("/api/auth/recovery-state");
+                assertCurrent(ticket);
+                observeAccount(recovery.user.id);
+                activeUser = recovery.user;
+                showAuthView("reset");
+                return;
+            }
+            await openAccount(result.user);
         } catch (error) {
+            if (!ticket.isCurrent()) return;
             showLogin();
+            if (location.pathname === "/reset-password") {
+                history.replaceState(null, "", "/");
+                setFormStatus("login-status", "This reset link is invalid or expired. Request a new one.", true);
+                return;
+            }
             if (error.message.includes("not configured")) {
                 const notice = byId("auth-configuration-notice");
                 notice.hidden = false;
@@ -814,7 +997,8 @@
         showScreen,
         getUser: () => activeUser,
         getSessions: () => sessions.slice(),
-        reloadAccountData: loadAccountData
+        reloadAccountData: loadAccountData,
+        clearBrowserData: () => byId("clear-local-data-settings").click()
     };
     window.intervaiShowScreen = showScreen;
     document.addEventListener("DOMContentLoaded", initialize, { once: true });
