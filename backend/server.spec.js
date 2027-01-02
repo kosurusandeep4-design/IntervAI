@@ -180,6 +180,7 @@ describe("server-verified interview progress", () => {
 
     it("caps follow-ups at two across the entire interview", async () => {
         let questionResponses = 0;
+        let mainResponses = 0;
         const provider = vi.fn(async (_url, options) => {
             const body = JSON.parse(options.body);
             if (!body.generationConfig.responseSchema) return geminiText("Overall score: 8/10");
@@ -200,8 +201,9 @@ describe("server-verified interview progress", () => {
                     followUp: false
                 }));
             }
+            mainResponses++;
             return geminiText(JSON.stringify({
-                question: "How would you solve another problem?",
+                question: "How would you solve main problem " + mainResponses + "?",
                 followUp: false
             }));
         });
