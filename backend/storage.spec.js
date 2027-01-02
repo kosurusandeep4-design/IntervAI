@@ -123,6 +123,14 @@ describe("browser safety", () => {
         shellHandlers.keydown(tab);
         expect(tab.preventDefault).toHaveBeenCalledOnce();
         expect(firstNavItem.focus).toHaveBeenCalledTimes(2);
+        const outsideShiftTab = { key: "Tab", shiftKey: true, target: button, preventDefault: vi.fn() };
+        shellHandlers.keydown(outsideShiftTab);
+        expect(outsideShiftTab.preventDefault).toHaveBeenCalledOnce();
+        expect(lastNavItem.focus).toHaveBeenCalledTimes(2);
+        const outsideTab = { key: "Tab", shiftKey: false, target: button, preventDefault: vi.fn() };
+        shellHandlers.keydown(outsideTab);
+        expect(outsideTab.preventDefault).toHaveBeenCalledOnce();
+        expect(firstNavItem.focus).toHaveBeenCalledTimes(3);
         media.handlers.change({ matches: false });
         expect(scrim.hidden).toBe(true);
         expect(button["aria-expanded"]).toBe("false");
