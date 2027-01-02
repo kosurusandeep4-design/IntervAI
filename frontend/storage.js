@@ -1,6 +1,6 @@
 "use strict";
 
-// Browser storage is scoped to the signed-in account. Legacy keys remain untouched.
+// Browser storage is scoped to the signed-in account or the local guest workspace. Legacy keys remain untouched.
 (() => {
     let userId = null;
     let generation = 0;
