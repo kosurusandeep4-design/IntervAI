@@ -27,6 +27,16 @@ describe("frontend assets", () => {
         expect(script).toContain('fallbackData.evaluation');
     });
 
+    it("clears a submitted interview answer before rendering the next question", () => {
+        const script = readFileSync(join(frontend, "script.js"), "utf8");
+        const acceptedAnswer = script.indexOf('content: answer,');
+        const clearDraft = script.indexOf('activeDraftAnswer = "";', acceptedAnswer);
+        const nextQuestion = script.indexOf('displayInterviewerMessage(data.reply);', acceptedAnswer);
+        expect(acceptedAnswer).toBeGreaterThan(-1);
+        expect(clearDraft).toBeGreaterThan(acceptedAnswer);
+        expect(nextQuestion).toBeGreaterThan(clearDraft);
+    });
+
     it("uses unique document IDs", () => {
         const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map(match => match[1]);
         expect(new Set(ids).size).toBe(ids.length);
