@@ -128,7 +128,7 @@ function createRateLimiter({
 const limitAIRequests = createRateLimiter({ limit: 40 });
 const limitTranscriptionRequests = createRateLimiter({ limit: 10 });
 const GUEST_USER_ID = "guest-local";
-const limitGuestAIRequests = createRateLimiter({ limit: 20 });
+const limitGuestAIRequests = createRateLimiter({ limit: 40 });
 const limitGuestTranscriptionRequests = createRateLimiter({ limit: 4 });
 
 function authenticateGuestOrAccount(req, res, next) {
