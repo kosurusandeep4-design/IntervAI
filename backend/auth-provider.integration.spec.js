@@ -2,7 +2,7 @@
 
 const express = require("express");
 const crypto = require("node:crypto");
-const { beforeAll, afterAll, describe, expect, it } = require("vitest");
+import { beforeAll, afterAll, describe, expect, it } from "vitest";
 const { mountAuthRoutes } = require("./auth");
 
 const configured = Boolean(
