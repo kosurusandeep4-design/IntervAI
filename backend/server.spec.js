@@ -188,6 +188,9 @@ describe("server-verified interview progress", () => {
             if (prompt.instruction.includes("first of ten main questions")) {
                 return geminiText(JSON.stringify({ question: "How would you solve the first problem?", followUp: false }));
             }
+            if (prompt.instruction.includes("question to an empty string")) {
+                return geminiText(JSON.stringify({ question: "", followUp: false }));
+            }
             if (prompt.instruction.includes("Choose a relevant follow-up")) {
                 questionResponses++;
                 if (questionResponses <= 2) {
