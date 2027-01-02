@@ -75,6 +75,7 @@ function requestAuthenticatedJson(path, method, body) {
 
 function stubSupabaseAndAI(aiFetch) {
     const runtimeStates = new Map();
+    const persistenceCalls = [];
     vi.stubEnv("SUPABASE_URL", "https://supabase.example.test");
     vi.stubEnv("SUPABASE_PUBLISHABLE_KEY", "mock-publishable-key");
     vi.stubEnv("SITE_URL", "http://127.0.0.1");
@@ -88,6 +89,7 @@ function stubSupabaseAndAI(aiFetch) {
         }
         if (url.pathname === "/rest/v1/interview_runtime_states") {
             const method = options.method || "GET";
+            persistenceCalls.push(method);
             if (method === "POST") {
                 const row = JSON.parse(options.body);
                 runtimeStates.set(row.id, row);
@@ -109,6 +111,7 @@ function stubSupabaseAndAI(aiFetch) {
         }
         return aiFetch(input, options);
     });
+    return persistenceCalls;
 }
 
 function interviewHistory(answerCount = 10) {
@@ -692,6 +695,75 @@ describe("recovery and history integrity", () => {
     });
 });
 
+describe("guest AI access", () => {
+    it("generates practice questions without account cookies or an account header", async () => {
+        const provider = vi.fn().mockResolvedValue(geminiText("How would you explain encapsulation in Java?"));
+        vi.stubEnv("GEMINI_API_KEY", "mock-key");
+        const persistenceCalls = stubSupabaseAndAI(provider);
+
+        const response = await requestJson("/api/ai-question", "POST", {
+            category: "Java",
+            difficulty: "Beginner",
+            jobRole: "Java Developer",
+            experienceLevel: "Fresher",
+            previousQuestions: []
+        });
+
+        expect(response.status).toBe(200);
+        expect(response.body.question).toContain("encapsulation");
+        expect(provider).toHaveBeenCalledOnce();
+        expect(persistenceCalls).toHaveLength(0);
+    });
+
+    it("keeps guest interview progress in server memory rather than Supabase", async () => {
+        let questionCount = 0;
+        const provider = vi.fn(async (_url, options) => {
+            const body = JSON.parse(options.body);
+            if (!body.generationConfig.responseSchema) return geminiText("Overall score: 8/10");
+            questionCount += 1;
+            return geminiText(JSON.stringify({
+                question: "What is your approach to problem " + questionCount + "?",
+                followUp: false
+            }));
+        });
+        vi.stubEnv("GEMINI_API_KEY", "mock-key");
+        const persistenceCalls = stubSupabaseAndAI(provider);
+        const context = { category: "Technical", jobRole: "Java Developer", experienceLevel: "Fresher" };
+
+        const start = await requestJson("/api/interview-chat", "POST", { ...context, action: "start" });
+        expect(start.status).toBe(200);
+        const answer = await requestJson("/api/interview-chat", "POST", {
+            ...context,
+            action: "answer",
+            interviewToken: start.body.interviewToken,
+            step: 0,
+            answer: "I would first understand the requirements."
+        });
+
+        expect(answer.status).toBe(200);
+        expect(answer.body.step).toBe(1);
+        expect(persistenceCalls).toHaveLength(0);
+    });
+
+    it("validates guest AI requests and keeps account-data endpoints private", async () => {
+        vi.stubEnv("SUPABASE_URL", "https://supabase.example.test");
+        vi.stubEnv("SUPABASE_PUBLISHABLE_KEY", "mock-key");
+        const invalid = [
+            ["POST", "/api/ai-question", { category: "invalid" }, 400],
+            ["POST", "/api/evaluate", { category: "invalid" }, 400],
+            ["POST", "/api/evaluate-stream", { category: "invalid" }, 400],
+            ["POST", "/api/interview-chat", {}, 400],
+            ["POST", "/api/interview-evaluation", {}, 409],
+            ["POST", "/api/chat-buddy", {}, 400],
+            ["POST", "/api/transcribe", undefined, 400]
+        ];
+        for (const [method, path, body, status] of invalid) {
+            expect((await requestJson(path, method, body)).status, path).toBe(status);
+        }
+        expect((await requestJson("/api/data/sessions", "GET")).status).toBe(401);
+    });
+});
+
 describe("API boundary coverage", () => {
     it("serves public options and health without a session", async () => {
         expect((await requestJson("/api/test", "GET")).status).toBe(200);
@@ -709,10 +781,7 @@ describe("API boundary coverage", () => {
             ["GET", "/api/data/preferences"], ["PUT", "/api/data/preferences"],
             ["POST", "/api/data/sessions/sync"], ["DELETE", "/api/data/sessions"],
             ["PUT", "/api/auth/profile"], ["POST", "/api/auth/password"],
-            ["DELETE", "/api/auth/account"], ["POST", "/api/ai-question"],
-            ["POST", "/api/evaluate"], ["POST", "/api/evaluate-stream"],
-            ["POST", "/api/interview-chat"], ["POST", "/api/interview-evaluation"],
-            ["POST", "/api/chat-buddy"], ["POST", "/api/transcribe"]
+            ["DELETE", "/api/auth/account"]
         ];
         for (const [method, path] of routes) {
             expect((await requestJson(path, method)).status, path).toBe(401);
