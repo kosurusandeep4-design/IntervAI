@@ -2863,14 +2863,54 @@ async function evaluatePracticeAnswer() {
                 "Connected. Waiting for the first AI response...";
         }
 
-        const evaluation = await window.intervaiSafety.readEvaluationStream(response.body.getReader(), text => {
-            if (!isCurrentSession(sessionId)) throw new DOMException("Session changed.", "AbortError");
-            if (firstTokenTime === null) {
-                firstTokenTime = performance.now() - evaluationStartTime;
-                if (statusBox) statusBox.textContent = "AI is generating your feedback...";
+        let evaluation;
+
+        try {
+            evaluation = await window.intervaiSafety.readEvaluationStream(response.body.getReader(), text => {
+                if (!isCurrentSession(sessionId)) throw new DOMException("Session changed.", "AbortError");
+                if (firstTokenTime === null) {
+                    firstTokenTime = performance.now() - evaluationStartTime;
+                    if (statusBox) statusBox.textContent = "AI is generating your feedback...";
+                }
+                streamingBox.textContent = text;
+            });
+        } catch (streamError) {
+            if (streamError.name === "AbortError") throw streamError;
+            if (!isCurrentSession(sessionId)) throw streamError;
+
+            if (statusBox) {
+                statusBox.textContent = "Streaming was interrupted. Retrying with standard evaluation...";
             }
-            streamingBox.textContent = text;
-        });
+
+            const fallbackResponse = await fetch("/api/evaluate", {
+                method: "POST",
+                headers: accountRequestHeaders(),
+                signal: requestSignal,
+                body: JSON.stringify({
+                    category: selectedCategory,
+                    question: practiceQuestion,
+                    answer
+                })
+            });
+
+            if (!fallbackResponse.ok) {
+                let fallbackError = "Standard evaluation also failed.";
+                try {
+                    const errorData = await fallbackResponse.json();
+                    fallbackError = errorData.error || fallbackError;
+                } catch {}
+                throw new Error(fallbackError);
+            }
+
+            const fallbackData = await fallbackResponse.json();
+            if (typeof fallbackData.evaluation !== "string" || !fallbackData.evaluation.trim()) {
+                throw new Error("The AI returned an empty evaluation. Please try again.");
+            }
+
+            evaluation = fallbackData.evaluation;
+            if (streamingBox) streamingBox.textContent = evaluation;
+            if (statusBox) statusBox.textContent = "✓ Evaluation completed using the backup response method.";
+        }
 
         if (!isCurrentSession(sessionId)) return;
 
