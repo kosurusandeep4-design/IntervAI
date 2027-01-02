@@ -76,6 +76,9 @@
                 button.setAttribute("aria-expanded", String(opened));
                 button.setAttribute("aria-label", opened ? "Close navigation" : "Open navigation");
                 scrim.hidden = !opened;
+                if (opened) {
+                    shell.querySelector(".app-sidebar [data-screen-target]")?.focus({ preventScroll: true });
+                }
             });
             scrim.addEventListener("click", () => { close(); button.focus(); });
             media.addEventListener("change", event => { if (!event.matches) close(); });
