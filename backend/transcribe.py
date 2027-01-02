@@ -81,6 +81,12 @@ def transcribe_request(request, model, decode_audio_fn):
             "duration": info.duration
         }
     except Exception as error:
+        print(
+            f"Whisper request {request_id!r} failed: "
+            f"{type(error).__name__}: {error}",
+            file=sys.stderr,
+            flush=True
+        )
         return {
             "requestId": request_id,
             "error": str(error)
