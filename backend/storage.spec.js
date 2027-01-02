@@ -94,14 +94,18 @@ describe("browser safety", () => {
                 setAttribute(name, value) { this[name] = value; }, focus: vi.fn() };
         }
         const classes = new Set();
-        const shell = { classList: { toggle(name) { if (classes.has(name)) { classes.delete(name); return false; } classes.add(name); return true; },
-            remove: name => classes.delete(name) } };
+        const firstNavItem = { focus: vi.fn() };
+        const shell = { querySelector: vi.fn(() => firstNavItem),
+            classList: { toggle(name) { if (classes.has(name)) { classes.delete(name); return false; } classes.add(name); return true; },
+                remove: name => classes.delete(name) } };
         const button = element(), scrim = element(), media = element();
         safety.bindMobileNavigation(shell, button, scrim, media);
         button.handlers.click();
         expect(scrim.hidden).toBe(false);
         expect(button["aria-expanded"]).toBe("true");
         expect(button["aria-label"]).toBe("Close navigation");
+        expect(shell.querySelector).toHaveBeenCalledWith(".app-sidebar [data-screen-target]");
+        expect(firstNavItem.focus).toHaveBeenCalledWith({ preventScroll: true });
         media.handlers.change({ matches: false });
         expect(scrim.hidden).toBe(true);
         expect(button["aria-expanded"]).toBe("false");

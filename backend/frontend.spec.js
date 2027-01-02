@@ -37,6 +37,13 @@ describe("frontend assets", () => {
         expect(nextQuestion).toBeGreaterThan(clearDraft);
     });
 
+    it("moves keyboard focus into the mobile navigation when it opens", () => {
+        const storage = readFileSync(join(frontend, "storage.js"), "utf8");
+        expect(storage).toContain('shell.querySelector(".app-sidebar [data-screen-target]")?.focus({ preventScroll: true })');
+        expect(storage).toContain('button.focus();');
+        expect(storage).toContain('button.setAttribute("aria-expanded", String(opened))');
+    });
+
     it("uses unique document IDs", () => {
         const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map(match => match[1]);
         expect(new Set(ids).size).toBe(ids.length);
