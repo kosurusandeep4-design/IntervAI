@@ -4,8 +4,6 @@ on:
   push:
     branches:
       - main
-      - "test/**"
-      - "fix/**"
   pull_request:
     branches:
       - main
@@ -15,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: intervai-supabase-tests-${{ github.workflow }}-${{ github.ref }}
+  group: intervai-supabase-tests-${{ github.workflow }}-${{ github.head_ref || github.ref }}
   cancel-in-progress: true
 
 jobs:
