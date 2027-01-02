@@ -1,7 +1,33 @@
 import json
+import math
 import os
 import sys
 import time
+
+
+def get_effective_cpu_count():
+    """Respect container CPU quotas instead of oversubscribing the host CPU count."""
+    cpu_count = max(1, os.cpu_count() or 4)
+
+    try:
+        with open("/sys/fs/cgroup/cpu.max", encoding="utf-8") as cpu_file:
+            quota, period = cpu_file.read().strip().split()
+        if quota != "max":
+            return max(1, min(cpu_count, math.ceil(int(quota) / int(period))))
+    except (OSError, ValueError, ZeroDivisionError):
+        pass
+
+    try:
+        with open("/sys/fs/cgroup/cpu/cpu.cfs_quota_us", encoding="utf-8") as quota_file:
+            quota = int(quota_file.read().strip())
+        with open("/sys/fs/cgroup/cpu/cpu.cfs_period_us", encoding="utf-8") as period_file:
+            period = int(period_file.read().strip())
+        if quota > 0 and period > 0:
+            return max(1, min(cpu_count, math.ceil(quota / period)))
+    except (OSError, ValueError, ZeroDivisionError):
+        pass
+
+    return cpu_count
 
 
 def get_cpu_threads():
@@ -21,7 +47,7 @@ def get_cpu_threads():
             flush=True
         )
 
-    return max(1, min(os.cpu_count() or 4, 8))
+    return max(1, min(get_effective_cpu_count(), 8))
 
 
 def transcribe_request(request, model, decode_audio_fn):
@@ -98,16 +124,18 @@ def main():
     from faster_whisper.audio import decode_audio
 
     cpu_threads = get_cpu_threads()
+    model_name = os.environ.get("WHISPER_MODEL", "base").strip() or "base"
+    compute_type = os.environ.get("WHISPER_COMPUTE_TYPE", "int8").strip() or "int8"
     print(
-        f"Loading Whisper model (base, cpu, int8, cpu_threads={cpu_threads})...",
+        f"Loading Whisper model ({model_name}, cpu, {compute_type}, cpu_threads={cpu_threads})...",
         file=sys.stderr,
         flush=True
     )
 
     model = WhisperModel(
-        "base",
+        model_name,
         device="cpu",
-        compute_type="int8",
+        compute_type=compute_type,
         cpu_threads=cpu_threads,
         num_workers=1
     )
