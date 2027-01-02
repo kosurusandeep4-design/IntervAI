@@ -10,9 +10,14 @@
 // ==========================================
 
 function accountRequestHeaders(json = true) {
+    const user = window.intervaiAuth?.getUser();
+    const accountHeader = user?.id && user.id !== "guest-local"
+        ? { "X-IntervAI-Account": user.id }
+        : {};
+
     return {
         ...(json ? { "Content-Type": "application/json" } : {}),
-        "X-IntervAI-Account": window.intervaiAuth?.getUser()?.id || ""
+        ...accountHeader
     };
 }
 
