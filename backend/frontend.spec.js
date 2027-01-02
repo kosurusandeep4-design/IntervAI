@@ -14,6 +14,12 @@ describe("frontend assets", () => {
         expect(assets.indexOf("storage.js")).toBeLessThan(assets.indexOf("auth.js"));
     });
 
+    it("does not send an account header for the local guest identity", () => {
+        const script = readFileSync(join(frontend, "script.js"), "utf8");
+        expect(script).toContain('user.id !== "guest-local"');
+        expect(script).toContain('...(accountHeader)');
+    });
+
     it("uses unique document IDs", () => {
         const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map(match => match[1]);
         expect(new Set(ids).size).toBe(ids.length);
