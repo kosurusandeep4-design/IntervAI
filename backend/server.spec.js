@@ -197,7 +197,7 @@ describe("server-verified interview progress", () => {
                     }));
                 }
                 return geminiText(JSON.stringify({
-                    question: "How would you solve the next problem?",
+                    question: "How would you solve main problem " + questionResponses + "?",
                     followUp: false
                 }));
             }
