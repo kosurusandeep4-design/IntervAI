@@ -486,6 +486,20 @@ describe("Supabase authentication", () => {
     });
 });
 
+describe("HTTP security headers", () => {
+    it("serves the app with the expected browser security policy and no Express fingerprint", async () => {
+        const response = await requestJson("/", "GET");
+        expect(response.status).toBe(200);
+        expect(response.headers["x-powered-by"]).toBeUndefined();
+        expect(response.headers["x-content-type-options"]).toBe("nosniff");
+        expect(response.headers["x-frame-options"]).toBe("DENY");
+        expect(response.headers["referrer-policy"]).toBe("strict-origin-when-cross-origin");
+        expect(response.headers["permissions-policy"]).toContain("microphone=(self)");
+        expect(response.headers["content-security-policy"]).toContain("default-src 'self'");
+        expect(response.headers["content-security-policy"]).toContain("frame-ancestors 'none'");
+    });
+});
+
 describe("API rate limiter", () => {
     it("rejects requests beyond the configured window limit", () => {
         const middleware = createRateLimiter({
