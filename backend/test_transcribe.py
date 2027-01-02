@@ -3,7 +3,12 @@ import unittest
 from unittest.mock import mock_open, patch
 from types import SimpleNamespace
 
-from transcribe import get_cpu_threads, get_effective_cpu_count, transcribe_request
+from transcribe import (
+    get_cpu_threads,
+    get_effective_cpu_count,
+    get_vad_parameters,
+    transcribe_request
+)
 
 
 class FakeModel:
@@ -46,6 +51,41 @@ class TranscribeRequestTests(unittest.TestCase):
         self.assertEqual(result["language"], "en")
         self.assertEqual(result["duration"], 3.5)
         self.assertEqual(model.options["language"], "en")
+        self.assertEqual(model.options["vad_parameters"], {
+            "min_silence_duration_ms": 1000,
+            "speech_pad_ms": 300
+        })
+
+
+    def test_vad_parameters_can_be_tuned_with_safe_bounds(self):
+        with patch.dict(os.environ, {
+            "WHISPER_VAD_MIN_SILENCE_MS": "700",
+            "WHISPER_VAD_SPEECH_PAD_MS": "250"
+        }):
+            self.assertEqual(get_vad_parameters(), {
+                "min_silence_duration_ms": 700,
+                "speech_pad_ms": 250
+            })
+
+    def test_vad_parameters_clamp_out_of_range_values(self):
+        with patch.dict(os.environ, {
+            "WHISPER_VAD_MIN_SILENCE_MS": "9000",
+            "WHISPER_VAD_SPEECH_PAD_MS": "-10"
+        }):
+            self.assertEqual(get_vad_parameters(), {
+                "min_silence_duration_ms": 5000,
+                "speech_pad_ms": 0
+            })
+
+    def test_vad_parameters_ignore_invalid_values(self):
+        with patch.dict(os.environ, {
+            "WHISPER_VAD_MIN_SILENCE_MS": "fast",
+            "WHISPER_VAD_SPEECH_PAD_MS": "invalid"
+        }):
+            self.assertEqual(get_vad_parameters(), {
+                "min_silence_duration_ms": 1000,
+                "speech_pad_ms": 300
+            })
 
     def test_returns_specific_error_when_no_speech_is_detected(self):
         class SilentModel:
