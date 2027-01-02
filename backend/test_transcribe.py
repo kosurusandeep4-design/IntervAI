@@ -1,7 +1,9 @@
+import os
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
-from transcribe import transcribe_request
+from transcribe import get_cpu_threads, transcribe_request
 
 
 class FakeModel:
@@ -49,6 +51,28 @@ class TranscribeRequestTests(unittest.TestCase):
         self.assertEqual(result["requestId"], 19)
         self.assertEqual(result["errorCode"], "NO_SPEECH")
         self.assertIn("No speech", result["error"])
+
+    def test_returns_worker_error_when_audio_decoder_fails(self):
+        def fail_decode(path, sampling_rate):
+            raise RuntimeError("invalid audio payload")
+
+        result = transcribe_request(
+            {"requestId": "decode-failure", "audioPath": "broken.webm"},
+            FakeModel(),
+            fail_decode
+        )
+
+        self.assertEqual(result["requestId"], "decode-failure")
+        self.assertEqual(result["error"], "invalid audio payload")
+
+    def test_respects_valid_cpu_thread_override(self):
+        with patch.dict(os.environ, {"WHISPER_CPU_THREADS": "3"}):
+            self.assertEqual(get_cpu_threads(), 3)
+
+    def test_invalid_cpu_thread_override_uses_safe_default(self):
+        with patch.dict(os.environ, {"WHISPER_CPU_THREADS": "invalid"}):
+            with patch("transcribe.os.cpu_count", return_value=6):
+                self.assertEqual(get_cpu_threads(), 6)
 
     def test_returns_correlated_error_for_invalid_audio_path(self):
         model = FakeModel()
