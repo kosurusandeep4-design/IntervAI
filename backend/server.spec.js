@@ -525,6 +525,42 @@ describe("API rate limiter", () => {
         expect(response.statusCode).toBe(429);
         expect(response.headers["Retry-After"]).toBeTruthy();
     });
+
+    it("bounds active source entries and reclaims expired entries before rejecting", () => {
+        let currentTime = 1_000;
+        const middleware = createRateLimiter({
+            limit: 5,
+            windowMs: 60_000,
+            maxEntries: 1,
+            now: () => currentTime
+        });
+        const makeResponse = () => ({
+            headers: {},
+            setHeader(name, value) { this.headers[name] = value; },
+            status(code) { this.statusCode = code; return this; },
+            json(body) { this.body = body; return this; }
+        });
+        const makeRequest = ip => ({
+            ip,
+            socket: { remoteAddress: ip }
+        });
+        let firstNext = 0;
+        middleware(makeRequest("first"), makeResponse(), () => { firstNext++; });
+        const fullResponse = makeResponse();
+        let secondNext = 0;
+        middleware(makeRequest("second"), fullResponse, () => { secondNext++; });
+
+        expect(firstNext).toBe(1);
+        expect(secondNext).toBe(0);
+        expect(fullResponse.statusCode).toBe(429);
+        expect(fullResponse.headers["Retry-After"]).toBe("60");
+
+        currentTime = 61_000;
+        const retryResponse = makeResponse();
+        middleware(makeRequest("second"), retryResponse, () => { secondNext++; });
+        expect(secondNext).toBe(1);
+        expect(retryResponse.statusCode).toBeUndefined();
+    });
 });
 
 describe("request protection and account preferences", () => {
