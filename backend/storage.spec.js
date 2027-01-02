@@ -100,9 +100,12 @@ describe("browser safety", () => {
         safety.bindMobileNavigation(shell, button, scrim, media);
         button.handlers.click();
         expect(scrim.hidden).toBe(false);
+        expect(button["aria-expanded"]).toBe("true");
+        expect(button["aria-label"]).toBe("Close navigation");
         media.handlers.change({ matches: false });
         expect(scrim.hidden).toBe(true);
         expect(button["aria-expanded"]).toBe("false");
+        expect(button["aria-label"]).toBe("Open navigation");
         expect(classes.size).toBe(0);
     });
 });
