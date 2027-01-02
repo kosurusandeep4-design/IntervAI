@@ -1,7 +1,9 @@
+import os
 import unittest
+from unittest.mock import mock_open, patch
 from types import SimpleNamespace
 
-from transcribe import transcribe_request
+from transcribe import get_cpu_threads, get_effective_cpu_count, transcribe_request
 
 
 class FakeModel:
@@ -15,6 +17,16 @@ class FakeModel:
 
 
 class TranscribeRequestTests(unittest.TestCase):
+
+    def test_cpu_detection_respects_container_quota(self):
+        with patch("transcribe.os.cpu_count", return_value=8):
+            with patch("builtins.open", mock_open(read_data="100000 100000")):
+                self.assertEqual(get_effective_cpu_count(), 1)
+
+    def test_cpu_thread_override_is_respected(self):
+        with patch.dict(os.environ, {"WHISPER_CPU_THREADS": "2"}):
+            self.assertEqual(get_cpu_threads(), 2)
+
     def test_returns_request_id_and_normalized_transcript(self):
         model = FakeModel()
 

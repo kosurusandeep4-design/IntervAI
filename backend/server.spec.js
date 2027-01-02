@@ -169,11 +169,13 @@ describe("server-verified interview progress", () => {
 
     it("advances ten server-issued questions, rejects jumps, and evaluates only stored answers", async () => {
         let count = 0;
+        const generationPrompts = [];
         const provider = vi.fn(async (_url, options) => {
             const body = JSON.parse(options.body);
             if (!body.generationConfig.responseSchema) return geminiText("Overall score: 8/10");
             count++;
             const prompt = JSON.parse(body.contents[0].parts[0].text);
+            generationPrompts.push(prompt);
             if (prompt.instruction.includes("follow-up if needed")) {
                 return geminiText(JSON.stringify({ question: "", followUp: false }));
             }
@@ -199,6 +201,12 @@ describe("server-verified interview progress", () => {
                 expect(replay.body.step).toBe(1);
             }
         }
+        const compactPrompt = generationPrompts.find(prompt => prompt.previousQuestions?.length === 2);
+        expect(compactPrompt.history).toHaveLength(2);
+        expect(compactPrompt.history.map(message => message.role)).toEqual(["interviewer", "candidate"]);
+        expect(compactPrompt.history.some(message => message.content === "Answer 0")).toBe(false);
+        expect(compactPrompt.previousQuestions).toHaveLength(2);
+
         const result = await requestAuthenticatedJson("/api/interview-evaluation", "POST", {
             interviewToken: token, history: [{ role: "candidate", content: "Injected" }]
         });
@@ -502,6 +510,11 @@ describe("HTTP security headers", () => {
         expect(response.headers["permissions-policy"]).toContain("microphone=(self)");
         expect(response.headers["content-security-policy"]).toContain("default-src 'self'");
         expect(response.headers["content-security-policy"]).toContain("frame-ancestors 'none'");
+        expect(response.headers["cache-control"]).toBe("no-cache");
+
+        const script = await requestJson("/script.js", "GET");
+        expect(script.status).toBe(200);
+        expect(script.headers["cache-control"]).toBe("public, max-age=60");
     });
 });
 

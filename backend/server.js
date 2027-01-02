@@ -54,7 +54,18 @@ app.use(express.json({ limit: "6mb" }));
 
 mountAuthRoutes(app);
 
-app.use(express.static(path.join(__dirname, "../frontend")));
+app.use(express.static(path.join(__dirname, "../frontend"), {
+    maxAge: "1m",
+    setHeaders(res, filePath) {
+        // Keep the HTML shell fresh after deployments while allowing short-lived
+        // browser caching for the stable frontend assets.
+        if (filePath.endsWith(".html")) {
+            res.setHeader("Cache-Control", "no-cache");
+        } else if (/\.(?:js|css|svg|png|webp|woff2?)$/i.test(filePath)) {
+            res.setHeader("Cache-Control", "public, max-age=60");
+        }
+    }
+}));
 
 // ==========================================
 // ROLE AND EXPERIENCE OPTIONS
@@ -961,14 +972,8 @@ Rules:
 // ==========================================
 
 const evaluationSystemPrompt = `
-You are an expert interview evaluator.
-
-Evaluate answers fairly and accurately.
-Consider the selected category and question.
-Do not reward irrelevant or incorrect answers.
-Give constructive, specific and encouraging feedback.
-Keep every section concise.
-Never invent information about the candidate.
+You are an expert interview evaluator. Give fair, accurate, concise, evidence-based feedback.
+Do not reward irrelevant or incorrect answers, and never invent candidate information.
 `;
 
 // ==========================================
@@ -1468,7 +1473,7 @@ app.post("/api/chat-buddy", requireSameOrigin, authenticateGuestOrAccount, limit
         }
 
         const conversation = history
-            .slice(-12)
+            .slice(-8)
             .map(item =>
                 `${item.role === "assistant" ? "Career coach" : "User"}: ${item.content}`
             )
