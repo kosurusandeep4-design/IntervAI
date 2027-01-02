@@ -17,7 +17,7 @@ describe("frontend assets", () => {
     it("does not send an account header for the local guest identity", () => {
         const script = readFileSync(join(frontend, "script.js"), "utf8");
         expect(script).toContain('user.id !== "guest-local"');
-        expect(script).toContain('...(accountHeader)');
+        expect(script).toContain('...accountHeader');
     });
 
     it("uses unique document IDs", () => {
