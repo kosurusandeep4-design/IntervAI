@@ -37,13 +37,13 @@ Check current details:
 7. Copy `.env.example` to `backend/.env`, fill in `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SITE_URL`, and `GEMINI_API_KEY`, then start the existing backend from `backend/`. In PowerShell, from the repository root:
 
    ```powershell
-   Copy-Item .env.example backend\\.env
+   Copy-Item .env.example backend\.env
    Set-Location backend
    npm install
    npm start
    ```
 
-   Edit `backend\\.env` before starting. Keep that file private. The service-role key is optional and is required only to delete accounts; if configured, it must remain backend-only.
+   Edit `backend\.env` before starting. Keep that file private. The service-role key is optional and is required only to delete accounts; if configured, it must remain backend-only.
 8. Use a valid Python installation and the existing [`requirements.txt`](../requirements.txt) for local Whisper transcription. From the repository root, install the existing Python requirement with `py -m pip install -r requirements.txt`. No new package is required by the auth UI.
 9. Sign up, verify the email, sign in, save a completed report, and verify that it appears after signing in from another browser. Confirm that local browser history still exists after the automatic migration. Then test logout, password recovery, account history deletion, and account deletion only with a disposable test account.
 
