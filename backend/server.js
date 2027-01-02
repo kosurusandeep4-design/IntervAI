@@ -265,7 +265,12 @@ function startWhisperWorker() {
         activeTranscription = null;
 
         if (result.error) {
-            const error = new Error("Unable to transcribe audio.");
+            const noSpeechDetected = result.errorCode === "NO_SPEECH";
+            const error = new Error(
+                noSpeechDetected
+                    ? "No clear speech was detected. Please speak clearly and try again."
+                    : "Unable to transcribe audio."
+            );
             error.statusCode = 422;
             request.reject(error);
             return;
