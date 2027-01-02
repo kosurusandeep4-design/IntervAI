@@ -35,7 +35,7 @@ jobs:
         run: supabase init --force
 
       - name: Start local database and apply all migrations
-        run: supabase start --exclude realtime,storage,functions,studio,analytics,mail,pooler
+        run: supabase start --exclude realtime,storage,functions,studio,analytics,mail,pooler,inbucket
 
       - name: Run pgTAP database tests
         run: supabase test db
