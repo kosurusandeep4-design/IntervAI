@@ -28,6 +28,7 @@ const { createInterviewService } = require("./interview-state");
 const { createInterviewPersistence } = require("./interview-persistence");
 
 const app = express();
+app.disable("x-powered-by");
 
 const allowedOrigins = new Set(
     (process.env.CORS_ORIGINS || "")
