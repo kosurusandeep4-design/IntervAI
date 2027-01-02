@@ -972,14 +972,8 @@ Rules:
 // ==========================================
 
 const evaluationSystemPrompt = `
-You are an expert interview evaluator.
-
-Evaluate answers fairly and accurately.
-Consider the selected category and question.
-Do not reward irrelevant or incorrect answers.
-Give constructive, specific and encouraging feedback.
-Keep every section concise.
-Never invent information about the candidate.
+You are an expert interview evaluator. Give fair, accurate, concise, evidence-based feedback.
+Do not reward irrelevant or incorrect answers, and never invent candidate information.
 `;
 
 // ==========================================
