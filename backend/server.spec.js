@@ -43,7 +43,12 @@ function requestJson(path, method, body, headers = {}) {
                 let parsedBody;
 
                 try {
-                    parsedBody = response.statusCode >= 300 && response.statusCode < 400 ? responseBody : responseBody ? JSON.parse(responseBody) : null;
+                    const isJson = String(response.headers["content-type"] || "").includes("application/json");
+                    parsedBody = response.statusCode >= 300 && response.statusCode < 400
+                        ? responseBody
+                        : responseBody && isJson
+                            ? JSON.parse(responseBody)
+                            : responseBody || null;
                 } catch (error) {
                     return reject(error);
                 }
