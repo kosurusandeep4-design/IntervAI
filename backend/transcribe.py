@@ -53,6 +53,13 @@ def transcribe_request(request, model, decode_audio_fn):
         ).strip()
         transcribe_s = time.perf_counter() - transcribe_start
 
+        if not transcript:
+            return {
+                "requestId": request_id,
+                "errorCode": "NO_SPEECH",
+                "error": "No speech detected in the audio."
+            }
+
         duration_s = info.duration or 0.0
         total_s = decode_s + transcribe_s
         rtf = (total_s / duration_s) if duration_s > 0 else 0.0
