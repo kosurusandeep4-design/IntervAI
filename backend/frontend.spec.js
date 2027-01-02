@@ -7,6 +7,15 @@ const frontend = fileURLToPath(new URL("../frontend/", import.meta.url));
 const html = readFileSync(join(frontend, "index.html"), "utf8");
 
 describe("frontend assets", () => {
+    it("preconnects to Google Fonts origins before loading the font stylesheet", () => {
+        const googleFonts = html.indexOf('href="https://fonts.googleapis.com/css2?');
+        const apiPreconnect = html.indexOf('rel="preconnect" href="https://fonts.googleapis.com"');
+        const staticPreconnect = html.indexOf('rel="preconnect" href="https://fonts.gstatic.com" crossorigin');
+        expect(apiPreconnect).toBeGreaterThan(-1);
+        expect(staticPreconnect).toBeGreaterThan(apiPreconnect);
+        expect(googleFonts).toBeGreaterThan(staticPreconnect);
+    });
+
     it("references existing local scripts and styles", () => {
         const assets = [...html.matchAll(/(?:src|href)="([^"]+\.(?:js|css))"/g)].map(match => match[1]);
         expect(assets.length).toBeGreaterThan(0);
