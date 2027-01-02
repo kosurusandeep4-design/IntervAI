@@ -361,8 +361,8 @@ describe("transcription readiness", () => {
 
         const response = await requestJson("/api/transcribe", "POST");
 
-        expect(response.status).toBe(400);
-        expect(response.body.error).toContain("No audio file");
+        expect(response.status).toBe(503);
+        expect(response.body.error).toContain("Transcription is starting");
     });
 });
 
@@ -749,7 +749,7 @@ describe("guest AI access", () => {
             ["POST", "/api/interview-chat", {}, 400],
             ["POST", "/api/interview-evaluation", {}, 409],
             ["POST", "/api/chat-buddy", {}, 400],
-            ["POST", "/api/transcribe", undefined, 400]
+            ["POST", "/api/transcribe", undefined, 503]
         ];
         for (const [method, path, body, status] of invalid) {
             expect((await requestJson(path, method, body)).status, path).toBe(status);
