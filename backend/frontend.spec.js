@@ -20,6 +20,13 @@ describe("frontend assets", () => {
         expect(script).toContain('...accountHeader');
     });
 
+    it("falls back to standard evaluation when streaming is interrupted", () => {
+        const script = readFileSync(join(frontend, "script.js"), "utf8");
+        expect(script).toContain('Streaming was interrupted. Retrying with standard evaluation...');
+        expect(script).toContain('fetch("/api/evaluate"');
+        expect(script).toContain('fallbackData.evaluation');
+    });
+
     it("uses unique document IDs", () => {
         const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map(match => match[1]);
         expect(new Set(ids).size).toBe(ids.length);
