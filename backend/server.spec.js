@@ -74,16 +74,38 @@ function requestAuthenticatedJson(path, method, body) {
 }
 
 function stubSupabaseAndAI(aiFetch) {
+    const runtimeStates = new Map();
     vi.stubEnv("SUPABASE_URL", "https://supabase.example.test");
     vi.stubEnv("SUPABASE_PUBLISHABLE_KEY", "mock-publishable-key");
     vi.stubEnv("SITE_URL", "http://127.0.0.1");
-    vi.stubGlobal("fetch", async (input, options) => {
+    vi.stubGlobal("fetch", async (input, options = {}) => {
         const url = new URL(input);
         if (url.pathname === "/auth/v1/user") {
             return new Response(
                 JSON.stringify(authenticatedUser),
                 { status: 200, headers: { "Content-Type": "application/json" } }
             );
+        }
+        if (url.pathname === "/rest/v1/interview_runtime_states") {
+            const method = options.method || "GET";
+            if (method === "POST") {
+                const row = JSON.parse(options.body);
+                runtimeStates.set(row.id, row);
+                return new Response(null, { status: 201 });
+            }
+            const idFilter = url.searchParams.get("id") || "";
+            const userFilter = url.searchParams.get("user_id") || "";
+            const id = idFilter.startsWith("eq.") ? idFilter.slice(3) : "";
+            const userId = userFilter.startsWith("eq.") ? userFilter.slice(3) : "";
+            const row = runtimeStates.get(id);
+            if (!row || row.user_id !== userId || Date.parse(row.expires_at) <= Date.now()) {
+                return new Response("[]", { status: 200 });
+            }
+            if (method === "PATCH") {
+                row.state = JSON.parse(options.body).state;
+                return new Response(JSON.stringify([{ id }]), { status: 200 });
+            }
+            return new Response(JSON.stringify([{ state: row.state }]), { status: 200 });
         }
         return aiFetch(input, options);
     });
