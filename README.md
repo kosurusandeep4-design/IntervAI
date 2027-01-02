@@ -19,3 +19,4 @@ IntervAI is an interview-preparation app with Practice Mode, a structured mock I
 For manual deployment and recovery steps, see [Deployment and rollback](docs/deployment-rollback.md). No deployment is performed by this repository workflow.
 For the final review, verification results, and remaining setup, see [Quality pass](docs/quality-pass.md).
 For the security migration, compatibility implications and local testing, see [Security remediation](docs/security-remediation.md).
+For phase gates, performance evidence, and competition release acceptance, see [Competition release readiness](docs/competition-release-readiness.md).
