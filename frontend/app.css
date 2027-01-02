@@ -491,8 +491,15 @@ textarea:focus-visible {
 }
 
 .app-main {
+    min-width: 0;
     min-height: 100vh;
     margin-left: 250px;
+}
+
+.app-content,
+.app-screen,
+.panel {
+    min-width: 0;
 }
 
 .app-topbar {
