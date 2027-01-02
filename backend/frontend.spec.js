@@ -53,6 +53,25 @@ describe("frontend assets", () => {
         expect(storage).toContain('button.setAttribute("aria-expanded", String(opened))');
     });
 
+    it("gives every static form control an associated label or accessible name", () => {
+        const controls = [...html.matchAll(/<(input|select|textarea)\\b([^>]*)>/g)];
+        const labels = [...html.matchAll(/<label\\b([^>]*)>([\\s\\S]*?)<\\/label>/g)];
+        for (const [, tag, attributes] of controls) {
+            const id = (attributes.match(/\\bid="([^"]+)"/) || [])[1];
+            const explicitlyNamed = /\\baria-label=|\\baria-labelledby=/.test(attributes);
+            const hasLabel = id && labels.some(([, labelAttributes, contents]) =>
+                (labelAttributes.match(/\\bfor="([^"]+)"/) || [])[1] === id ||
+                new RegExp('<' + tag + '\\\\b[^>]*\\\\bid="' + id + '"').test(contents)
+            );
+            expect(explicitlyNamed || hasLabel, id || tag).toBe(true);
+        }
+        const buttons = [...html.matchAll(/<button\\b([^>]*)>([\\s\\S]*?)<\\/button>/g)];
+        for (const [, attributes, contents] of buttons) {
+            const text = contents.replace(/<[^>]*>/g, "").trim();
+            expect(Boolean(text) || /\\baria-label=|\\baria-labelledby=/.test(attributes)).toBe(true);
+        }
+    });
+
     it("uses unique document IDs", () => {
         const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map(match => match[1]);
         expect(new Set(ids).size).toBe(ids.length);
