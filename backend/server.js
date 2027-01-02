@@ -147,6 +147,10 @@ function limitGuestTranscription(req, res, next) {
     return req.isGuest ? limitGuestTranscriptionRequests(req, res, next) : next();
 }
 
+function limitAccountAIRequests(req, res, next) {
+    return req.isGuest ? next() : limitAIRequests(req, res, next);
+}
+
 // ==========================================
 // WHISPER WORKER
 // ==========================================
@@ -706,7 +710,7 @@ app.get("/api/question", (req, res) => {
 // WITH AUTOMATIC QUESTION BANK FALLBACK
 // ==========================================
 
-app.post("/api/ai-question", requireSameOrigin, authenticateGuestOrAccount, limitAIRequests, async (req, res) => {
+app.post("/api/ai-question", requireSameOrigin, authenticateGuestOrAccount, limitAccountAIRequests, async (req, res) => {
 
     const startTime = Date.now();
     const abortController = new AbortController();
@@ -1016,7 +1020,7 @@ and useful. Treat this as practice guidance, not an objective measure of ability
 // EVALUATE PRACTICE ANSWER - NORMAL
 // ==========================================
 
-app.post("/api/evaluate", requireSameOrigin, authenticateGuestOrAccount, limitAIRequests, async (req, res) => {
+app.post("/api/evaluate", requireSameOrigin, authenticateGuestOrAccount, limitAccountAIRequests, async (req, res) => {
 
     const startTime = Date.now();
     const abortController = new AbortController();
@@ -1096,7 +1100,7 @@ app.post("/api/evaluate", requireSameOrigin, authenticateGuestOrAccount, limitAI
 // STREAMING PRACTICE EVALUATION
 // ==========================================
 
-app.post("/api/evaluate-stream", requireSameOrigin, authenticateGuestOrAccount, limitAIRequests, async (req, res) => {
+app.post("/api/evaluate-stream", requireSameOrigin, authenticateGuestOrAccount, limitAccountAIRequests, async (req, res) => {
 
     const startTime = Date.now();
     const abortController = new AbortController();
@@ -1385,9 +1389,9 @@ const interviewService = createInterviewService({
     levels: experienceLevels,
     persistence: interviewPersistence
 });
-app.post("/api/interview-evaluation", requireSameOrigin, authenticateGuestOrAccount, limitAIRequests, interviewService.evaluate);
+app.post("/api/interview-evaluation", requireSameOrigin, authenticateGuestOrAccount, limitAccountAIRequests, interviewService.evaluate);
 
-app.post("/api/chat-buddy", requireSameOrigin, authenticateGuestOrAccount, limitAIRequests, async (req, res) => {
+app.post("/api/chat-buddy", requireSameOrigin, authenticateGuestOrAccount, limitAccountAIRequests, async (req, res) => {
     const abortController = new AbortController();
     const onClose = () => {
         if (!res.writableEnded) {
@@ -1512,7 +1516,7 @@ Reply directly to the user; do not include a role label.`,
 // OPTIMIZED REALISTIC AI INTERVIEW
 // ==========================================
 
-app.post("/api/interview-chat", requireSameOrigin, authenticateGuestOrAccount, limitAIRequests, interviewService.chat);
+app.post("/api/interview-chat", requireSameOrigin, authenticateGuestOrAccount, limitAccountAIRequests, interviewService.chat);
 
 app.use((error, req, res, next) => {
 
