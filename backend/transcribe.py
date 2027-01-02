@@ -50,6 +50,44 @@ def get_cpu_threads():
     return max(1, min(get_effective_cpu_count(), 8))
 
 
+def get_vad_parameters():
+    """Return conservative VAD settings that trim long pauses without clipping normal speech."""
+    def read_setting(name, default, minimum, maximum):
+        raw_value = os.environ.get(name)
+        if raw_value is None:
+            return default
+
+        try:
+            parsed = int(raw_value.strip())
+        except (AttributeError, ValueError):
+            print(
+                f"Invalid {name}={raw_value!r}; using {default}.",
+                file=sys.stderr,
+                flush=True
+            )
+            return default
+
+        if parsed < minimum or parsed > maximum:
+            bounded = max(minimum, min(parsed, maximum))
+            print(
+                f"{name}={parsed} is outside {minimum}-{maximum}; using {bounded}.",
+                file=sys.stderr,
+                flush=True
+            )
+            return bounded
+
+        return parsed
+
+    return {
+        "min_silence_duration_ms": read_setting(
+            "WHISPER_VAD_MIN_SILENCE_MS", 1000, 100, 5000
+        ),
+        "speech_pad_ms": read_setting(
+            "WHISPER_VAD_SPEECH_PAD_MS", 300, 0, 1000
+        )
+    }
+
+
 def transcribe_request(request, model, decode_audio_fn):
     request_id = request.get("requestId") if isinstance(request, dict) else None
 
@@ -71,6 +109,7 @@ def transcribe_request(request, model, decode_audio_fn):
             temperature=0.0,
             without_timestamps=True,
             vad_filter=True,
+            vad_parameters=get_vad_parameters(),
             condition_on_previous_text=False
         )
         transcript = " ".join(
