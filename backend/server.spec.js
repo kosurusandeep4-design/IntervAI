@@ -195,7 +195,7 @@ describe("server-verified interview progress", () => {
                 questionResponses++;
                 if (questionResponses <= 2) {
                     return geminiText(JSON.stringify({
-                        question: "Can you explain that decision in more detail, point ${questionResponses}?",
+                        question: "Can you explain that decision in more detail, point " + questionResponses + "?",
                         followUp: true
                     }));
                 }
