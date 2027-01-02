@@ -68,11 +68,13 @@
             function close() {
                 shell.classList.remove("mobile-nav-open");
                 button.setAttribute("aria-expanded", "false");
+                button.setAttribute("aria-label", "Open navigation");
                 scrim.hidden = true;
             }
             button.addEventListener("click", () => {
                 const opened = shell.classList.toggle("mobile-nav-open");
                 button.setAttribute("aria-expanded", String(opened));
+                button.setAttribute("aria-label", opened ? "Close navigation" : "Open navigation");
                 scrim.hidden = !opened;
             });
             scrim.addEventListener("click", () => { close(); button.focus(); });
