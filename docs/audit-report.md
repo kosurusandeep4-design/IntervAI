@@ -1,81 +1,80 @@
-# IntervAI repository audit
+# IntervAI production-readiness audit
 
-**Audit date:** 2027-01-02  
-**Audited ref:** `main` at `40a65520dfff8caf72d9b4b1dde4268f2bbee677`  
-**Working branch:** `audit/intervai-production-readiness`
+**Updated:** 2027-01-02  
+**Audited ref:** `main` at `0e34d10f053df337e8fea889c1ee74b9716d647d`  
+**Scope:** repository source, migrations, automated CI configuration, and recorded verification evidence.
 
 ## Executive summary
 
-IntervAI has a meaningful foundation: a static responsive frontend, Express API, Gemini-backed question/evaluation flows, a local Whisper worker, Supabase authentication and user-scoped data access, interview state validation, and automated tests. The current priority should be reliability and operational verification rather than adding more visible features.
+IntervAI has a solid foundation: a static frontend, Express API, Gemini-backed interview and evaluation flows, local Whisper transcription, Supabase authentication and account-scoped data, durable authenticated interview-session persistence, and automated tests.
 
-This was a repository/source audit. The automated suites have not been run in this audit session, production secrets were not accessed, and the live Render service was not changed. Findings distinguish source/documentation evidence from checks still required in a real runtime.
+This update reconciles the original audit with changes that have since landed on `main`. In particular, the earlier finding that every interview session was process-local is no longer accurate: authenticated sessions use Supabase-backed runtime state. The remaining priorities are real browser verification, provider/RLS verification in a disposable project, and deployment/runtime checks—not adding features for their own sake.
 
-## Findings
+## Verification completed
 
-### P1 — Production behavior is not yet fully verified
+- The repository's GitHub Actions workflow completed successfully on the audited `main` commit.
+- The successful CI run completed dependency installation, the Node/Vitest test suite, JavaScript syntax checks, and Python unit tests.
+- Source inspection confirms authenticated interview state is persisted through `backend/interview-persistence.js` and the `interview_runtime_states` table. The migration enables RLS, restricts rows to the owning user, and excludes anonymous users through the follow-up hardening migration.
+- Recent merged changes add bounded retries for transient Gemini failures, abort AI work when clients disconnect, clearer no-speech transcription feedback, and keyboard focus containment for the mobile navigation.
+- No production deployment, production credentials, or production user data were changed during this documentation refresh.
 
-The existing quality-pass document reports 33 Node tests and two Python tests, but it also records that authenticated UI changes still need a local browser pass and that real Gemini, Whisper, Supabase RLS, email recovery, and target-runtime behavior remain unverified. Treat those counts as previously documented results, not as a fresh test run.
+A green CI run verifies the automated checks only. It does not prove that external provider configuration, database migrations, email delivery, microphone permissions, or the deployed runtime work correctly.
 
-**Action:** Run the complete automated suites from a clean checkout, then exercise critical user journeys against disposable provider accounts and a staging deployment.
+## Current findings
 
-### P1 — Interview sessions are process-local
+### P1 — Provider and deployment behavior still needs owner-operated verification
 
-`backend/interview-state.js` stores interview progress in an expiring in-memory store with a two-hour TTL. A process restart loses active sessions; multiple application instances cannot share progress. The UI preserves a draft and the API fails closed when state is missing, but users may still need to restart an interview.
+The automated suites use mocked provider responses. They do not prove live Gemini behavior, Whisper availability and performance on the target host, Supabase session refresh, email signup/recovery, or account isolation against a real database.
 
-**Action:** Keep the current single-instance assumption explicit for now; add a clear recovery path and test restart/expiry behavior. Durable shared state is a later architecture change and must not be introduced without reviewing free-tier limits and privacy implications.
+**Action:** Use a separate disposable Supabase project and test accounts. Apply migrations in order, run the SQL/RLS tests, and exercise signup, login, recovery, refresh, account isolation, and history deletion. Verify real Gemini and Whisper behavior in staging. Do not run unverified migrations against production.
 
-### P1 — Rate limiting is process-local
+### P1 — Rate limiting remains process-local
 
-`backend/server.js` implements in-memory per-IP limiters. The quality-pass documentation correctly notes that limits reset on restart and are not shared between instances. This is not a reliable distributed abuse-control boundary.
+The AI and transcription limiters in `backend/server.js` use in-memory state. Limits reset on process restart and are not shared across instances. The current design should therefore remain a single-instance deployment unless a suitable shared limiter and trusted proxy configuration are selected and tested.
 
-**Action:** Keep deployment single-instance until a free, appropriately secured shared limiter is selected and tested. Validate proxy/IP handling in the actual host configuration before relying on per-IP limits.
+**Action:** Keep the single-instance assumption explicit. Validate client IP handling on the actual host before relying on per-IP limits. Evaluate a shared limiter only after reviewing security, privacy, and free-tier constraints.
 
-### P1 — External provider and database setup remains an owner-operated prerequisite
+### P1 — Authenticated and guest interview persistence have different guarantees
 
-The Supabase setup and security-remediation documents state that migrations, RLS tests, email/SMTP configuration, recovery links, account isolation, and concurrent transaction behavior require a disposable test project and manual verification. Backend mocks do not prove those provider behaviors.
+Authenticated interview progress is stored in Supabase with a two-hour expiry and user ownership checks. Guest-local interview progress still uses an in-memory expiring store and can be lost on process restart. Durable authenticated persistence depends on the runtime table migration being applied successfully in the configured Supabase project.
 
-**Action:** Use a separate test project when ready, apply documented migrations in order, and run documented RLS/auth checks. Never apply unverified migrations to production.
+**Action:** Confirm the migration and RLS behavior in disposable staging. Keep the guest limitation clear in the UI and documentation; do not imply guest sessions survive server restarts.
 
-### P2 — CI was missing on main; a workflow is now added on the audit branch
+### P2 — Browser, responsive, and accessibility verification remains incomplete
 
-The complete `main` tree contained no `.github/workflows` configuration. I added `.github/workflows/ci.yml` on this working branch. It installs the locked backend dependencies, runs Vitest, checks JavaScript syntax, and runs the Python unit tests. It needs a successful GitHub Actions run before it can be considered verified.
+The source includes responsive layouts, visible focus styles, keyboard handling, and reduced-motion styles. Those source-level protections do not prove every screen and interaction works across actual devices and assistive technologies.
 
-**Action:** Review the workflow and confirm its first run is green before merging.
+**Action:** Complete a browser pass for Dashboard, Practice, Interview, Analytics, History, Achievements, AI Coach, Settings, and authentication at mobile, tablet, and desktop widths. Check keyboard-only navigation, focus return, dialogs, form labels/errors, contrast, zoom/reflow, and reduced-motion behavior. Fix only reproducible issues while preserving the current visual direction.
 
-### P2 — Frontend and accessibility need a fresh browser pass
+### P2 — Free-tier operation cannot be guaranteed by the application
 
-The repository includes a design-token stylesheet and substantial app styles/scripts. Source-level responsive and focus-visible rules are encouraging, but they do not prove all screens, dialogs, forms, charts, and interview controls work at narrow widths or with keyboard/screen-reader navigation.
+IntervAI is intended to use free tools and services, but provider quotas, rate limits, and free-plan terms can change. The application cannot verify account billing settings or guarantee uninterrupted free usage.
 
-**Action:** Test Dashboard, Practice, Interview, Analytics, History, Achievements, AI Chat Buddy, Settings, and authentication at mobile/tablet/desktop widths. Fix verified issues without changing the established visual direction.
+**Action:** Keep paid dependencies out of the project, document external quotas and setup requirements, and verify provider billing controls in the owner's accounts.
 
-### P2 — Documentation and runtime configuration should be checked against deployment
+## Strengths to preserve
 
-The README describes local setup and links to quality/security/deployment documents. The deployment guide requires staging verification and owner approval before changing the existing Render service. Provider quotas and free-plan terms can change.
+- Interview Mode does not coach, score, or evaluate during the live interview; evaluation occurs only after completion.
+- Interview evaluation uses server-held interview history rather than trusting a client-submitted transcript.
+- Interview questions are validated, duplicates are rejected, and follow-ups are capped.
+- Authenticated interview runtime state is persisted with user ownership checks and expiry; guest sessions remain process-local.
+- Authenticated routes verify the server-side user and same-origin protections are applied to mutating AI routes.
+- Supabase migrations and RLS tests exist for user data and history integrity.
+- Whisper uploads have validation, size limits, queue limits, timeouts, cleanup, and worker-restart handling.
+- CI runs Node tests, JavaScript syntax checks, and Python unit tests without requiring provider secrets.
 
-**Action:** Keep the free-only requirement, document external quotas/dependencies clearly, and do not claim guaranteed free usage. Verify deployment configuration without exposing secrets.
+## Recommended next steps
 
-## Existing strengths to preserve
-
-- Interview Mode keeps coaching and evaluation out of live interviewer turns; final evaluation happens after completion.
-- Server-held interview progress is used for final evaluation rather than trusting a client-submitted transcript.
-- Interview question parsing rejects duplicate/invalid questions and caps follow-ups.
-- Authenticated routes check the server-verified account and same-origin protections are present.
-- Supabase migrations and RLS tests are present; account history deletion has explicit integrity protections.
-- Browser history remains available locally, and legacy data import is explicit rather than automatic.
-- Whisper upload validation, size limits, queue limits, timeouts, cleanup, and worker restart handling are implemented.
-- Existing automated tests cover important backend, auth, storage, browser-security, and AI response-integrity behavior.
-
-## Recommended execution order
-
-1. Run Node and Python suites and record exact results; fix reproducible failures first.
-2. Confirm the new CI workflow completes successfully.
-3. Perform a local browser smoke/accessibility/responsive pass and fix verified UI issues.
-4. Run provider integration and RLS tests in disposable staging resources only.
-5. Review the complete diff and create a pull request; do not merge or deploy to the existing production service without separate explicit approval.
+1. Complete the local browser/responsive/accessibility pass and fix reproducible defects on a feature branch.
+2. Verify Supabase migrations and RLS tests in a disposable project with disposable accounts.
+3. Exercise real Gemini and Whisper integration in staging, including cancellation and transient-failure behavior.
+4. Verify host configuration, proxy/IP behavior, logs, and restart behavior without exposing secrets.
+5. Review each change and its CI result before merging. Do not deploy to the existing production service without separate explicit approval.
 
 ## Scope and safety
 
-- No production service, secrets, Supabase project, or user data were changed.
+- This is a source and CI evidence review, not a live production certification.
+- No production service, credentials, database, or user data were changed.
 - No dependencies were added.
-- The CI workflow and this audit report are the only changes on the working branch so far.
-- This report is not a claim that all checks passed.
+- The free-only constraint remains in force.
+- Main/live changes remain gated on verification and separate approval.
