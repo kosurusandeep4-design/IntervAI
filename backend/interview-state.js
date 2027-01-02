@@ -69,7 +69,8 @@ function createInterviewService({ askAI, buildEvaluationPrompt, roles, levels })
                         followUpCount: state.followUps, finished: true, transition: "complete" };
                 } else {
                     const number = q.followUp ? state.number : state.number + 1;
-                    const followUps = q.followUp ? state.followUps + 1 : 0;
+                    // The two-follow-up allowance applies to the whole interview, not each main question.
+                    const followUps = q.followUp ? state.followUps + 1 : state.followUps;
                     response = { reply: q.question, questionNumber: number, followUpCount: followUps, finished: false,
                         transition: q.followUp ? "follow-up" : "main" };
                     history.push({ role: "interviewer", content: q.question, kind: response.transition, questionNumber: number });
