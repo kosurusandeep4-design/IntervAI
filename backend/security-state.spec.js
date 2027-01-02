@@ -64,6 +64,68 @@ describe("server security state", () => {
         expect(result.body).toBeUndefined();
     });
 
+    it("aborts completed interview evaluation when the client disconnects", async () => {
+        let evaluationSignal;
+        let closeHandler;
+        let questionNumber = 0;
+        const service = createInterviewService({
+            roles: ["Developer"],
+            levels: ["Fresher"],
+            buildEvaluationPrompt: () => "evaluation",
+            askAI: (_prompt, _system, options) => {
+                if (!options.responseSchema) {
+                    evaluationSignal = options.signal;
+                    return new Promise((_resolve, reject) => {
+                        options.signal.addEventListener("abort", () => {
+                            reject(Object.assign(new Error("Aborted"), { code: "REQUEST_ABORTED" }));
+                        }, { once: true });
+                    });
+                }
+                questionNumber += 1;
+                return JSON.stringify({ question: "How would you solve problem " + questionNumber + "?", followUp: false });
+            }
+        });
+        const context = { category: "Technical", jobRole: "Developer", experienceLevel: "Fresher" };
+        const call = async (method, body, res = {}) => {
+            const result = {};
+            const response = Object.assign({
+                destroyed: false,
+                writableEnded: false,
+                on(event, handler) { if (event === "close") closeHandler = handler; return this; },
+                off(event, handler) { if (event === "close" && closeHandler === handler) closeHandler = null; return this; },
+                status(code) { result.status = code; return this; },
+                json(data) { result.body = data; this.writableEnded = true; return this; }
+            }, res);
+            await service[method]({ user: { id: "guest-local" }, body }, response);
+            return result;
+        };
+
+        const start = await call("chat", { ...context, action: "start" });
+        for (let step = 0; step < 9; step += 1) {
+            await call("chat", { ...context, action: "answer", interviewToken: start.body.interviewToken, step, answer: "Candidate answer" });
+        }
+        const last = await call("chat", { ...context, action: "answer", interviewToken: start.body.interviewToken, step: 9, answer: "Final answer" });
+        expect(last.body.finished).toBe(true);
+
+        const result = {};
+        const response = {
+            destroyed: false,
+            writableEnded: false,
+            on(event, handler) { if (event === "close") closeHandler = handler; return this; },
+            off(event, handler) { if (event === "close" && closeHandler === handler) closeHandler = null; return this; },
+            status(code) { result.status = code; return this; },
+            json(data) { result.body = data; this.writableEnded = true; return this; }
+        };
+        const pending = service.evaluate({ user: { id: "guest-local" }, body: { interviewToken: start.body.interviewToken } }, response);
+        for (let attempt = 0; attempt < 10 && !evaluationSignal; attempt += 1) await Promise.resolve();
+        expect(evaluationSignal).toBeInstanceOf(AbortSignal);
+        response.destroyed = true;
+        closeHandler?.();
+        await pending;
+        expect(evaluationSignal.aborted).toBe(true);
+        expect(result.body).toBeUndefined();
+    });
+
     it("binds interview progress to its owner and permits a final follow-up", async () => {
         let questions = 0;
         const service = createInterviewService({
