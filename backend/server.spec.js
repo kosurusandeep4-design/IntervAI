@@ -43,7 +43,12 @@ function requestJson(path, method, body, headers = {}) {
                 let parsedBody;
 
                 try {
-                    parsedBody = response.statusCode >= 300 && response.statusCode < 400 ? responseBody : responseBody ? JSON.parse(responseBody) : null;
+                    const isJson = String(response.headers["content-type"] || "").includes("application/json");
+                    parsedBody = response.statusCode >= 300 && response.statusCode < 400
+                        ? responseBody
+                        : responseBody && isJson
+                            ? JSON.parse(responseBody)
+                            : responseBody || null;
                 } catch (error) {
                     return reject(error);
                 }
@@ -483,6 +488,20 @@ describe("Supabase authentication", () => {
         expect(new URL(url).pathname).toBe("/rest/v1/rpc/intervai_sync_history");
         expect(options.headers.Authorization).toBe("Bearer mock-access-token");
         expect(JSON.parse(options.body).p_sessions[0]).not.toHaveProperty("user_id");
+    });
+});
+
+describe("HTTP security headers", () => {
+    it("serves the app with the expected browser security policy and no Express fingerprint", async () => {
+        const response = await requestJson("/", "GET");
+        expect(response.status).toBe(200);
+        expect(response.headers["x-powered-by"]).toBeUndefined();
+        expect(response.headers["x-content-type-options"]).toBe("nosniff");
+        expect(response.headers["x-frame-options"]).toBe("DENY");
+        expect(response.headers["referrer-policy"]).toBe("strict-origin-when-cross-origin");
+        expect(response.headers["permissions-policy"]).toContain("microphone=(self)");
+        expect(response.headers["content-security-policy"]).toContain("default-src 'self'");
+        expect(response.headers["content-security-policy"]).toContain("frame-ancestors 'none'");
     });
 });
 
