@@ -37,10 +37,22 @@ jobs:
         run: supabase init --force
 
       - name: Start local database and apply all migrations
-        run: supabase db start
+        run: supabase start
 
       - name: Run pgTAP database tests
         run: supabase test db
+
+      - name: Export disposable local Supabase credentials
+        run: |
+          supabase status --env --output-format text \
+            --override-name API_URL=SUPABASE_URL,ANON_KEY=SUPABASE_PUBLISHABLE_KEY,SERVICE_ROLE_KEY=SUPABASE_SERVICE_ROLE_KEY \
+            >> "$GITHUB_ENV"
+
+      - name: Exercise Supabase Auth through the application routes
+        working-directory: backend
+        env:
+          NODE_ENV: test
+        run: npm test -- auth-provider.integration.spec.js
 
       - name: Stop local Supabase stack
         if: always()
