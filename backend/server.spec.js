@@ -502,6 +502,11 @@ describe("HTTP security headers", () => {
         expect(response.headers["permissions-policy"]).toContain("microphone=(self)");
         expect(response.headers["content-security-policy"]).toContain("default-src 'self'");
         expect(response.headers["content-security-policy"]).toContain("frame-ancestors 'none'");
+        expect(response.headers["cache-control"]).toBe("no-cache");
+
+        const script = await requestJson("/script.js", "GET");
+        expect(script.status).toBe(200);
+        expect(script.headers["cache-control"]).toBe("public, max-age=60");
     });
 });
 
