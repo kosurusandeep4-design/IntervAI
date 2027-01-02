@@ -50,6 +50,44 @@ def get_cpu_threads():
     return max(1, min(get_effective_cpu_count(), 8))
 
 
+def get_vad_parameters():
+    """Return conservative VAD settings that trim long pauses without clipping normal speech."""
+    def read_setting(name, default, minimum, maximum):
+        raw_value = os.environ.get(name)
+        if raw_value is None:
+            return default
+
+        try:
+            parsed = int(raw_value.strip())
+        except (AttributeError, ValueError):
+            print(
+                f"Invalid {name}={raw_value!r}; using {default}.",
+                file=sys.stderr,
+                flush=True
+            )
+            return default
+
+        if parsed < minimum or parsed > maximum:
+            bounded = max(minimum, min(parsed, maximum))
+            print(
+                f"{name}={parsed} is outside {minimum}-{maximum}; using {bounded}.",
+                file=sys.stderr,
+                flush=True
+            )
+            return bounded
+
+        return parsed
+
+    return {
+        "min_silence_duration_ms": read_setting(
+            "WHISPER_VAD_MIN_SILENCE_MS", 1000, 100, 5000
+        ),
+        "speech_pad_ms": read_setting(
+            "WHISPER_VAD_SPEECH_PAD_MS", 300, 0, 1000
+        )
+    }
+
+
 def transcribe_request(request, model, decode_audio_fn):
     request_id = request.get("requestId") if isinstance(request, dict) else None
 
@@ -71,6 +109,7 @@ def transcribe_request(request, model, decode_audio_fn):
             temperature=0.0,
             without_timestamps=True,
             vad_filter=True,
+            vad_parameters=get_vad_parameters(),
             condition_on_previous_text=False
         )
         transcript = " ".join(
@@ -126,8 +165,16 @@ def main():
     cpu_threads = get_cpu_threads()
     model_name = os.environ.get("WHISPER_MODEL", "base.en").strip() or "base"
     compute_type = os.environ.get("WHISPER_COMPUTE_TYPE", "int8").strip() or "int8"
+    vad_parameters = get_vad_parameters()
     print(
         f"Loading Whisper model ({model_name}, cpu, {compute_type}, cpu_threads={cpu_threads})...",
+        file=sys.stderr,
+        flush=True
+    )
+
+    print(
+        f"Whisper VAD (min_silence_duration_ms={vad_parameters['min_silence_duration_ms']}, "
+        f"speech_pad_ms={vad_parameters['speech_pad_ms']})",
         file=sys.stderr,
         flush=True
     )
