@@ -48,7 +48,7 @@ describe("Gemini transient failure recovery", () => {
 
     it("does not retry a transient provider error more than once", async () => {
         vi.stubEnv("GEMINI_API_KEY", "test-key");
-        const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+        const fetchMock = vi.fn().mockImplementation(() => new Response(JSON.stringify({
             error: { message: "Rate limited" }
         }), { status: 429 }));
         vi.stubGlobal("fetch", fetchMock);
