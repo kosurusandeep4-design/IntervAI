@@ -1,0 +1,61 @@
+name: Supabase database tests
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: intervai-supabase-tests-${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  database-tests:
+    name: Supabase migrations and RLS tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Supabase CLI
+        uses: supabase/setup-cli@v3
+        with:
+          version: 3.4.0
+
+      - name: Initialize local Supabase configuration
+        run: supabase init --force
+
+      - name: Start local database and apply all migrations
+        run: supabase start --exclude realtime,storage,functions,studio,analytics,mail,pooler,inbucket
+
+      - name: Run pgTAP database tests
+        run: supabase test db
+
+      - name: Export disposable local Supabase credentials
+        run: |
+          supabase status --output env \
+            --override-name API_URL=SUPABASE_URL,ANON_KEY=SUPABASE_PUBLISHABLE_KEY,SERVICE_ROLE_KEY=SUPABASE_SERVICE_ROLE_KEY \
+            >> "$GITHUB_ENV"
+
+      - name: Install backend test dependencies
+        working-directory: backend
+        run: npm ci --include=dev
+
+      - name: Exercise Supabase Auth through the application routes
+        working-directory: backend
+        env:
+          NODE_ENV: test
+        run: npm test -- auth-provider.integration.spec.js
+
+      - name: Stop local Supabase stack
+        if: always()
+        run: supabase stop --no-backup
