@@ -36,7 +36,7 @@ Use a separate disposable Supabase project and disposable users. Do not use prod
 
 ### Known operational cautions
 
-- The hosted database has a recorded history-integrity migration, but its original baseline migration history has drift. Reconcile that history deliberately before any future `db push`; do not use a blind reset or push.
+- The checked-in migration sequence now matches the hosted database's three recorded versions (`20270102130205`, `20270102130842`, and `20270102151425`) after PR #45 removed a duplicate copy of the auth-RLS migration. A read-only hosted migration inventory confirmed the match. Do not run a hosted `db push` as part of this verification.
 - The history RPCs are user-bound through `auth.uid()`; direct table write grants remain revoked.
 - The current app rate limiters are process-local. They reset on restart and are not shared across multiple instances.
 - Guest interview progress remains process-local; authenticated interview progress is persisted in Supabase with a two-hour expiry.
@@ -106,7 +106,10 @@ The Whisper measurements show that CPU inference, not upload or audio decoding, 
 - Practice evaluation streaming and fallback have been confirmed in a real browser in an earlier test.
 - Phase 3 verification changes were merged to `main` in PR #42 (merge commit `1ea509f6dba8997b278faafdd02ce07b85499e14`). Both CI workflows passed on the merged code: Node/Vitest, JavaScript syntax, Python unit tests, clean local Supabase migrations, pgTAP RLS tests, and disposable local Supabase Auth integration.
 - The documentation and release checklist were merged in PR #43 (merge commit `95393b015c40d368089e14ad3a20275fb5eca2ab`). The matching Render deployment completed successfully and is live.
-- Hosted-project signup/email flows, disposable hosted-account isolation, password recovery, and security-advisor review remain unverified. The existing hosted migration-history drift still needs deliberate reconciliation before any future hosted `db push`.
+- PR #45 removed the duplicate auth-RLS migration and aligned the checked-in migration versions with the hosted migration inventory; the change passed both CI workflows and was deployed to Render (commit `31fd69fef51226b1296fefdafba268c0969891f6`). No hosted migration was applied.
+- The Supabase security advisor reports leaked-password protection disabled. The Supabase organization is on the Free plan, and Supabase documents leaked-password protection as Pro-plan-and-above; do not upgrade or add a paid dependency to enable it. Record this as a known free-tier limitation.
+- The advisor also reports six RLS initialization-plan warnings and three authenticated SECURITY DEFINER RPC warnings. The policies use scalar subselects for auth claims, and the three history RPCs are intentionally granted to authenticated users because the app calls them; their implementations enforce `auth.uid()` ownership and the history tables have no direct authenticated grants. Do not revoke those RPC grants just to silence the advisor.
+- Hosted-project signup/email flows, disposable hosted-account isolation, password recovery, and live account-isolation checks remain unverified.
 - Real-browser critical journeys and current-deployment latency measurements for Interview Mode, Chat Buddy, and History remain outstanding. Practice evaluation streaming/fallback and one real Whisper transcription have previously been confirmed, but that does not verify every release journey.
 
 ## Final release decision
