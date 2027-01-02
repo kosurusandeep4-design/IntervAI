@@ -90,6 +90,11 @@ select set_config(
     'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
     true
 );
+select set_config(
+    'request.jwt.claims',
+    '{"sub":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","role":"authenticated","is_anonymous":false}',
+    true
+);
 
 select is(
     (select count(*) from public.interview_sessions),
@@ -136,6 +141,11 @@ select is(
 select set_config(
     'request.jwt.claim.sub',
     'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+    true
+);
+select set_config(
+    'request.jwt.claims',
+    '{"sub":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","role":"authenticated","is_anonymous":false}',
     true
 );
 select is(
