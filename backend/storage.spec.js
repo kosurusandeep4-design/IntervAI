@@ -95,9 +95,18 @@ describe("browser safety", () => {
         }
         const classes = new Set();
         const firstNavItem = { focus: vi.fn() };
-        const shell = { querySelector: vi.fn(() => firstNavItem),
-            classList: { toggle(name) { if (classes.has(name)) { classes.delete(name); return false; } classes.add(name); return true; },
-                remove: name => classes.delete(name) } };
+        const lastNavItem = { focus: vi.fn() };
+        const sidebar = { querySelectorAll: vi.fn(() => [firstNavItem, lastNavItem]) };
+        const shellHandlers = {};
+        const shell = {
+            querySelector: vi.fn(selector => selector === ".app-sidebar" ? sidebar : firstNavItem),
+            addEventListener: (name, fn) => shellHandlers[name] = fn,
+            classList: {
+                toggle(name) { if (classes.has(name)) { classes.delete(name); return false; } classes.add(name); return true; },
+                contains: name => classes.has(name),
+                remove: name => classes.delete(name)
+            }
+        };
         const button = element(), scrim = element(), media = element();
         safety.bindMobileNavigation(shell, button, scrim, media);
         button.handlers.click();
@@ -106,6 +115,14 @@ describe("browser safety", () => {
         expect(button["aria-label"]).toBe("Close navigation");
         expect(shell.querySelector).toHaveBeenCalledWith(".app-sidebar [data-screen-target]");
         expect(firstNavItem.focus).toHaveBeenCalledWith({ preventScroll: true });
+        const shiftTab = { key: "Tab", shiftKey: true, target: firstNavItem, preventDefault: vi.fn() };
+        shellHandlers.keydown(shiftTab);
+        expect(shiftTab.preventDefault).toHaveBeenCalledOnce();
+        expect(lastNavItem.focus).toHaveBeenCalledOnce();
+        const tab = { key: "Tab", shiftKey: false, target: lastNavItem, preventDefault: vi.fn() };
+        shellHandlers.keydown(tab);
+        expect(tab.preventDefault).toHaveBeenCalledOnce();
+        expect(firstNavItem.focus).toHaveBeenCalledTimes(2);
         media.handlers.change({ matches: false });
         expect(scrim.hidden).toBe(true);
         expect(button["aria-expanded"]).toBe("false");
