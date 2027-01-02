@@ -1,6 +1,12 @@
--- Restrict the internal RLS DDL event-trigger callback to its owner.
--- The registered event trigger continues to execute automatically on CREATE TABLE.
-revoke execute on function public.rls_auto_enable() from public, anon, authenticated;
+-- The hosted project may have an optional RLS DDL event trigger that is not
+-- part of Supabase's default local stack. Restrict it when it is installed.
+do $body$
+begin
+    if to_regprocedure('public.rls_auto_enable()') is not null then
+        execute 'revoke execute on function public.rls_auto_enable() from public, anon, authenticated';
+    end if;
+end
+$body$;
 
 -- Keep row ownership checks and explicitly exclude anonymous Supabase Auth users.
 -- The restrictive policies ensure future permissive policies cannot bypass this rule.
