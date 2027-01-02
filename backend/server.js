@@ -61,7 +61,7 @@ app.use(express.static(path.join(__dirname, "../frontend"), {
         // browser caching for the stable frontend assets.
         if (filePath.endsWith(".html")) {
             res.setHeader("Cache-Control", "no-cache");
-        } else if (/\\.(?:js|css|svg|png|webp|woff2?)$/i.test(filePath)) {
+        } else if (/\.(?:js|css|svg|png|webp|woff2?)$/i.test(filePath)) {
             res.setHeader("Cache-Control", "public, max-age=60");
         }
     }
