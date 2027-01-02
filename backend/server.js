@@ -83,6 +83,7 @@ const TRANSCRIPTION_TIMEOUT_MS = 120000;
 function createRateLimiter({
     limit = 20,
     windowMs = 60000,
+    maxEntries = 10000,
     now = Date.now
 } = {}) {
     const requestsByIp = new Map();
@@ -93,19 +94,26 @@ function createRateLimiter({
         let entry = requestsByIp.get(key);
 
         if (!entry || entry.expiresAt <= currentTime) {
+            if (!entry && requestsByIp.size >= maxEntries) {
+                for (const [ip, requestEntry] of requestsByIp) {
+                    if (requestEntry.expiresAt <= currentTime) {
+                        requestsByIp.delete(ip);
+                    }
+                }
+
+                if (requestsByIp.size >= maxEntries) {
+                    res.setHeader("Retry-After", String(Math.max(1, Math.ceil(windowMs / 1000))));
+                    return res.status(429).json({
+                        error: "Too many active request sources. Please try again shortly."
+                    });
+                }
+            }
+
             entry = {
                 count: 0,
                 expiresAt: currentTime + windowMs
             };
             requestsByIp.set(key, entry);
-        }
-
-        if (requestsByIp.size > 10000) {
-            for (const [ip, requestEntry] of requestsByIp) {
-                if (requestEntry.expiresAt <= currentTime) {
-                    requestsByIp.delete(ip);
-                }
-            }
         }
 
         if (entry.count >= limit) {
