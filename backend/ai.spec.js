@@ -3,6 +3,7 @@ import askAI from "./ai.js";
 
 afterEach(() => {
     vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
 });
 
 describe("AI request configuration", () => {
@@ -12,6 +13,48 @@ describe("AI request configuration", () => {
         await expect(askAI("hello")).rejects.toThrow(
             "GEMINI_API_KEY is missing from .env"
         );
+    });
+});
+
+describe("Gemini transient failure recovery", () => {
+    it("retries a temporary provider error once and returns the successful response", async () => {
+        vi.stubEnv("GEMINI_API_KEY", "test-key");
+        const fetchMock = vi.fn()
+            .mockResolvedValueOnce(new Response(JSON.stringify({
+                error: { message: "Service temporarily unavailable" }
+            }), { status: 503 }))
+            .mockResolvedValueOnce(new Response(JSON.stringify({
+                candidates: [{
+                    finishReason: "STOP",
+                    content: { parts: [{ text: "Recovered response" }] }
+                }]
+            }), { status: 200 }));
+        vi.stubGlobal("fetch", fetchMock);
+
+        await expect(askAI("question")).resolves.toBe("Recovered response");
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it("does not retry permanent provider errors", async () => {
+        vi.stubEnv("GEMINI_API_KEY", "test-key");
+        const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+            error: { message: "Invalid API key" }
+        }), { status: 400 }));
+        vi.stubGlobal("fetch", fetchMock);
+
+        await expect(askAI("question")).rejects.toThrow("Invalid API key");
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not retry a transient provider error more than once", async () => {
+        vi.stubEnv("GEMINI_API_KEY", "test-key");
+        const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+            error: { message: "Rate limited" }
+        }), { status: 429 }));
+        vi.stubGlobal("fetch", fetchMock);
+
+        await expect(askAI("question")).rejects.toThrow("Rate limited");
+        expect(fetchMock).toHaveBeenCalledTimes(2);
     });
 });
 
