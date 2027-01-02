@@ -46,6 +46,10 @@ jobs:
             --override-name API_URL=SUPABASE_URL,ANON_KEY=SUPABASE_PUBLISHABLE_KEY,SERVICE_ROLE_KEY=SUPABASE_SERVICE_ROLE_KEY \
             >> "$GITHUB_ENV"
 
+      - name: Install backend test dependencies
+        working-directory: backend
+        run: npm ci --include=dev
+
       - name: Exercise Supabase Auth through the application routes
         working-directory: backend
         env:
