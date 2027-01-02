@@ -165,8 +165,16 @@ def main():
     cpu_threads = get_cpu_threads()
     model_name = os.environ.get("WHISPER_MODEL", "base.en").strip() or "base"
     compute_type = os.environ.get("WHISPER_COMPUTE_TYPE", "int8").strip() or "int8"
+    vad_parameters = get_vad_parameters()
     print(
         f"Loading Whisper model ({model_name}, cpu, {compute_type}, cpu_threads={cpu_threads})...",
+        file=sys.stderr,
+        flush=True
+    )
+
+    print(
+        f"Whisper VAD (min_silence_duration_ms={vad_parameters['min_silence_duration_ms']}, "
+        f"speech_pad_ms={vad_parameters['speech_pad_ms']})",
         file=sys.stderr,
         flush=True
     )
