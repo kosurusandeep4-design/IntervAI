@@ -28,18 +28,18 @@ function createInterviewService({ askAI, buildEvaluationPrompt, roles, levels, p
     const inFlight = new Set();
 
     async function issueState(userId, state, accessToken) {
-        if (persistence) return persistence.create(userId, state, accessToken);
+        if (persistence && userId !== "guest-local") return persistence.create(userId, state, accessToken);
         return store.issue(userId, state);
     }
 
     async function loadState(token, userId, accessToken) {
-        if (persistence) return persistence.load(token, userId, accessToken);
+        if (persistence && userId !== "guest-local") return persistence.load(token, userId, accessToken);
         const state = store.get(token, userId);
         return state ? structuredClone(state) : null;
     }
 
     async function saveState(token, userId, state, accessToken) {
-        if (persistence) return persistence.save(token, userId, state, accessToken);
+        if (persistence && userId !== "guest-local") return persistence.save(token, userId, state, accessToken);
         const stored = store.get(token, userId);
         if (!stored) return false;
         Object.assign(stored, state);
