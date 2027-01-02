@@ -184,21 +184,24 @@ describe("server-verified interview progress", () => {
             const body = JSON.parse(options.body);
             if (!body.generationConfig.responseSchema) return geminiText("Overall score: 8/10");
             const prompt = JSON.parse(body.contents[0].parts[0].text);
-            if (prompt.instruction.includes("follow-up if needed")) {
-                return geminiText(JSON.stringify({ question: "", followUp: false }));
-            }
             if (prompt.instruction.includes("first of ten main questions")) {
                 return geminiText(JSON.stringify({ question: "How would you solve the first problem?", followUp: false }));
             }
-            questionResponses++;
-            if (questionResponses <= 2) {
+            if (prompt.instruction.includes("Choose a relevant follow-up")) {
+                questionResponses++;
+                if (questionResponses <= 2) {
+                    return geminiText(JSON.stringify({
+                        question: "Can you explain that decision in more detail?",
+                        followUp: true
+                    }));
+                }
                 return geminiText(JSON.stringify({
-                    question: "Can you explain that decision in more detail?",
-                    followUp: true
+                    question: "How would you solve the next problem?",
+                    followUp: false
                 }));
             }
             return geminiText(JSON.stringify({
-                question: "How would you solve problem " + questionResponses + "?",
+                question: "How would you solve another problem?",
                 followUp: false
             }));
         });
