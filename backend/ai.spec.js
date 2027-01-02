@@ -86,7 +86,7 @@ describe("Gemini response integrity", () => {
 
     it("retries a transient streaming startup error before emitting any tokens", async () => {
         vi.stubEnv("GEMINI_API_KEY", "test-key");
-        const streamBody = 'data: {"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"Recovered stream"}]}}]}\\n\\n';
+        const streamBody = 'data: {"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"Recovered stream"}]}}]}\n\n';
         const fetchMock = vi.fn()
             .mockResolvedValueOnce(new Response(JSON.stringify({
                 error: { message: "Temporarily unavailable" }
@@ -103,7 +103,7 @@ describe("Gemini response integrity", () => {
 
     it("retries a network failure before streaming begins", async () => {
         vi.stubEnv("GEMINI_API_KEY", "test-key");
-        const streamBody = 'data: {"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"Connected"}]}}]}\\n\\n';
+        const streamBody = 'data: {"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"Connected"}]}}]}\n\n';
         const fetchMock = vi.fn()
             .mockRejectedValueOnce(new TypeError("Network unavailable"))
             .mockResolvedValueOnce(new Response(streamBody));
