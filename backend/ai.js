@@ -242,37 +242,68 @@ async function streamAI(
             throw new Error("GEMINI_API_KEY is missing from .env");
         }
 
-        const response = await fetch(
-            `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:streamGenerateContent?alt=sse`,
-            {
-                method: "POST",
-                headers: {
-                    "Content-Type": "application/json",
-                    "x-goog-api-key": apiKey
+        const streamRequest = {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "x-goog-api-key": apiKey
+            },
+            body: JSON.stringify({
+                systemInstruction: {
+                    parts: [{ text: systemPrompt }]
                 },
-                body: JSON.stringify({
-                    systemInstruction: {
-                        parts: [{ text: systemPrompt }]
-                    },
-                    contents: [{
-                        role: "user",
-                        parts: [{ text: prompt }]
-                    }],
-                    generationConfig: {
-                        maxOutputTokens: options.maxTokens || 450
-                    }
-                }),
-                signal: requestSignal.signal
+                contents: [{
+                    role: "user",
+                    parts: [{ text: prompt }]
+                }],
+                generationConfig: {
+                    maxOutputTokens: options.maxTokens || 450
+                }
+            }),
+            signal: requestSignal.signal
+        };
+
+        let response;
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+            try {
+                response = await fetch(
+                    `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:streamGenerateContent?alt=sse`,
+                    streamRequest
+                );
+            } catch (error) {
+                if (
+                    attempt === 0 &&
+                    isRetryableProviderError(error) &&
+                    !requestSignal.signal.aborted
+                ) {
+                    await waitBeforeRetry(requestSignal.signal);
+                    continue;
+                }
+                throw error;
             }
-        );
 
-        if (!response.ok) {
-            const errorData = await response.json();
+            if (!response.ok) {
+                let errorData = {};
+                try {
+                    errorData = await response.json();
+                } catch {}
 
-            throw new Error(
-                errorData.error?.message ||
-                "Gemini streaming request failed"
-            );
+                const providerError = new Error(
+                    errorData.error?.message || "Gemini streaming request failed"
+                );
+                providerError.status = response.status;
+
+                if (
+                    attempt === 0 &&
+                    isRetryableProviderError(providerError) &&
+                    !requestSignal.signal.aborted
+                ) {
+                    await waitBeforeRetry(requestSignal.signal);
+                    continue;
+                }
+                throw providerError;
+            }
+            break;
         }
 
         if (!response.body) {
