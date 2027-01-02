@@ -14,7 +14,6 @@ const integration = describe.skipIf(!configured);
 
 integration("Supabase Auth provider integration", () => {
     const supabaseUrl = process.env.SUPABASE_URL.replace(/\/+$/, "");
-    const publishableKey = process.env.SUPABASE_PUBLISHABLE_KEY;
     const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
     const email = `intervai-ci-${crypto.randomUUID()}@example.test`;
     const password = `Phase3-Test!${crypto.randomBytes(16).toString("hex")}`;
