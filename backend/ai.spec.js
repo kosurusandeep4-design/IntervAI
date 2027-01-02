@@ -84,6 +84,46 @@ describe("Gemini response integrity", () => {
         vi.unstubAllGlobals();
     });
 
+    it("retries a transient streaming startup error before emitting any tokens", async () => {
+        vi.stubEnv("GEMINI_API_KEY", "test-key");
+        const streamBody = 'data: {"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"Recovered stream"}]}}]}\\n\\n';
+        const fetchMock = vi.fn()
+            .mockResolvedValueOnce(new Response(JSON.stringify({
+                error: { message: "Temporarily unavailable" }
+            }), { status: 503 }))
+            .mockResolvedValueOnce(new Response(streamBody));
+        vi.stubGlobal("fetch", fetchMock);
+        const tokens = [];
+
+        await expect(askAI.stream("question", undefined, token => tokens.push(token)))
+            .resolves.toBe("Recovered stream");
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+        expect(tokens).toEqual(["Recovered stream"]);
+    });
+
+    it("retries a network failure before streaming begins", async () => {
+        vi.stubEnv("GEMINI_API_KEY", "test-key");
+        const streamBody = 'data: {"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"Connected"}]}}]}\\n\\n';
+        const fetchMock = vi.fn()
+            .mockRejectedValueOnce(new TypeError("Network unavailable"))
+            .mockResolvedValueOnce(new Response(streamBody));
+        vi.stubGlobal("fetch", fetchMock);
+
+        await expect(askAI.stream("question")).resolves.toBe("Connected");
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it("does not retry a permanent streaming provider error", async () => {
+        vi.stubEnv("GEMINI_API_KEY", "test-key");
+        const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+            error: { message: "Invalid API key" }
+        }), { status: 400 }));
+        vi.stubGlobal("fetch", fetchMock);
+
+        await expect(askAI.stream("question")).rejects.toThrow("Invalid API key");
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
     it("accepts a completed stream without exposing thought parts", async () => {
         vi.stubEnv("GEMINI_API_KEY", "test-key");
         vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(
