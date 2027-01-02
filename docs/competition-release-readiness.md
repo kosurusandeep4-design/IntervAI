@@ -104,8 +104,10 @@ The Whisper measurements show that CPU inference, not upload or audio decoding, 
 - PR #40 general latency optimization was merged and deployed.
 - PR #41 conservative Whisper VAD tuning was merged and deployed. Production logs confirm the VAD configuration loaded.
 - Practice evaluation streaming and fallback have been confirmed in a real browser in an earlier test.
-- The current-main Phase 3 verification reconstruction is in [PR #42](https://github.com/kosurusandeep4-design/IntervAI/pull/42); both automated CI workflows passed on its current head, including clean migrations, pgTAP RLS, and disposable local Auth integration. The PR is ready for review but has not been merged.
-- No claim is made here that the remaining live browser, email, provider, or disposable-hosted-database checks have been completed.
+- Phase 3 verification changes were merged to `main` in PR #42 (merge commit `1ea509f6dba8997b278faafdd02ce07b85499e14`). Both CI workflows passed on the merged code: Node/Vitest, JavaScript syntax, Python unit tests, clean local Supabase migrations, pgTAP RLS tests, and disposable local Supabase Auth integration.
+- The documentation and release checklist were merged in PR #43 (merge commit `95393b015c40d368089e14ad3a20275fb5eca2ab`). The matching Render deployment completed successfully and is live.
+- Hosted-project signup/email flows, disposable hosted-account isolation, password recovery, and security-advisor review remain unverified. The existing hosted migration-history drift still needs deliberate reconciliation before any future hosted `db push`.
+- Real-browser critical journeys and current-deployment latency measurements for Interview Mode, Chat Buddy, and History remain outstanding. Practice evaluation streaming/fallback and one real Whisper transcription have previously been confirmed, but that does not verify every release journey.
 
 ## Final release decision
 
