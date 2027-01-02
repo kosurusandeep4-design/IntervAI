@@ -3880,6 +3880,9 @@ async function submitInterviewAnswer() {
             questionNumber: currentQuestion
         });
 
+        // The server accepted this answer; do not carry it into the next question.
+        activeDraftAnswer = "";
+
         interviewHistory.push({
             role: "interviewer",
             content: data.reply,
