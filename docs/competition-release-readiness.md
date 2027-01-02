@@ -104,7 +104,7 @@ The Whisper measurements show that CPU inference, not upload or audio decoding, 
 - PR #40 general latency optimization was merged and deployed.
 - PR #41 conservative Whisper VAD tuning was merged and deployed. Production logs confirm the VAD configuration loaded.
 - Practice evaluation streaming and fallback have been confirmed in a real browser in an earlier test.
-- The current-main Phase 3 verification reconstruction is in PR #42 and must pass its own CI before it is considered ready.
+- The current-main Phase 3 verification reconstruction is in [PR #42](https://github.com/kosurusandeep4-design/IntervAI/pull/42); both automated CI workflows passed on its current head, including clean migrations, pgTAP RLS, and disposable local Auth integration. The PR is ready for review but has not been merged.
 - No claim is made here that the remaining live browser, email, provider, or disposable-hosted-database checks have been completed.
 
 ## Final release decision
