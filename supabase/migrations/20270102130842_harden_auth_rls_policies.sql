@@ -1,12 +1,12 @@
 -- The hosted project has an optional RLS DDL event trigger that is not part of
 -- Supabase's default local stack. Restrict it when it is installed.
-do $
+do $body$
 begin
     if to_regprocedure('public.rls_auto_enable()') is not null then
         execute 'revoke execute on function public.rls_auto_enable() from public, anon, authenticated';
     end if;
 end
-$;
+$body$;
 
 -- Keep row ownership checks and explicitly exclude anonymous Supabase Auth users.
 -- The restrictive policies ensure future permissive policies cannot bypass this rule.
