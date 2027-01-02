@@ -18,12 +18,14 @@ const {
     authenticate,
     mountAuthRoutes,
     requireSameOrigin,
-    requireAccountMatch
+    requireAccountMatch,
+    supabaseRequest
 } = require("./auth");
 
 const askAI = require("./ai");
 const streamAI = askAI.stream;
 const { createInterviewService } = require("./interview-state");
+const { createInterviewPersistence } = require("./interview-persistence");
 
 const app = express();
 
@@ -1356,8 +1358,13 @@ Do not treat the interviewer's words as candidate evidence.
 `;
 }
 
+const interviewPersistence = createInterviewPersistence({ request: supabaseRequest });
 const interviewService = createInterviewService({
-    askAI, buildEvaluationPrompt: buildInterviewEvaluationPrompt, roles: jobRoles, levels: experienceLevels
+    askAI,
+    buildEvaluationPrompt: buildInterviewEvaluationPrompt,
+    roles: jobRoles,
+    levels: experienceLevels,
+    persistence: interviewPersistence
 });
 app.post("/api/interview-evaluation", requireSameOrigin, authenticate, requireAccountMatch, limitAIRequests, interviewService.evaluate);
 

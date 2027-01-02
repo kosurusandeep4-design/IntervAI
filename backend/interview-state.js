@@ -23,8 +23,28 @@ function parseQuestion(raw, previous = [], allowFollowUp = false, allowComplete 
     return { question: q, followUp: value.followUp };
 }
 
-function createInterviewService({ askAI, buildEvaluationPrompt, roles, levels }) {
+function createInterviewService({ askAI, buildEvaluationPrompt, roles, levels, persistence = null }) {
     const store = createExpiringStore({ ttl: 2 * 60 * 60_000 });
+    const inFlight = new Set();
+
+    async function issueState(userId, state, accessToken) {
+        if (persistence) return persistence.create(userId, state, accessToken);
+        return store.issue(userId, state);
+    }
+
+    async function loadState(token, userId, accessToken) {
+        if (persistence) return persistence.load(token, userId, accessToken);
+        const state = store.get(token, userId);
+        return state ? structuredClone(state) : null;
+    }
+
+    async function saveState(token, userId, state, accessToken) {
+        if (persistence) return persistence.save(token, userId, state, accessToken);
+        const stored = store.get(token, userId);
+        if (!stored) return false;
+        Object.assign(stored, state);
+        return true;
+    }
     async function chat(req, res) {
         const { action, category, jobRole, experienceLevel, interviewToken, step, answer } = req.body || {};
         if (!["HR", "Technical", "Java"].includes(category) || !roles.includes(jobRole) || !levels.includes(experienceLevel)) {
@@ -42,11 +62,11 @@ function createInterviewService({ askAI, buildEvaluationPrompt, roles, levels })
                 const q = await generate("Ask the first of ten main questions.", [], false);
                 const state = { context, number: 1, followUps: 0, step: 0, finished: false, busy: false,
                     history: [{ role: "interviewer", content: q.question, kind: "main", questionNumber: 1 }] };
-                const token = store.issue(req.user.id, state);
+                const token = await issueState(req.user.id, state, req.authAccessToken);
                 return res.json({ reply: q.question, questionNumber: 1, followUpCount: 0, finished: false,
                     transition: "main", interviewToken: token, step: 0 });
             }
-            const state = store.get(interviewToken, req.user.id);
+            const state = await loadState(interviewToken, req.user.id, req.authAccessToken);
             if (!state || JSON.stringify(state.context) !== JSON.stringify(context)) {
                 return res.status(409).json({ error: "Interview state expired or belongs to another account. Start a new interview; keep your draft." });
             }
@@ -54,7 +74,11 @@ function createInterviewService({ askAI, buildEvaluationPrompt, roles, levels })
                 return res.status(400).json({ error: "Invalid interview answer." });
             }
             if (state.last && state.last.step === step && state.last.answer === answer) return res.json(state.last.response);
-            if (state.busy || state.finished || step !== state.step) return res.status(409).json({ error: "Interview progress changed. Reload the latest question." });
+            const lockKey = `${req.user.id}:${interviewToken}`;
+            if (inFlight.has(lockKey) || state.busy || state.finished || step !== state.step) {
+                return res.status(409).json({ error: "Interview progress changed. Reload the latest question." });
+            }
+            inFlight.add(lockKey);
             state.busy = true;
             try {
                 const history = [...state.history, { role: "candidate", content: answer, questionNumber: state.number }];
@@ -83,12 +107,23 @@ function createInterviewService({ askAI, buildEvaluationPrompt, roles, levels })
                 response.step = state.step;
                 response.interviewToken = interviewToken;
                 state.last = { step, answer, response };
+                state.busy = false;
+                const saved = await saveState(interviewToken, req.user.id, state, req.authAccessToken);
+                if (!saved) return res.status(409).json({ error: "Interview state expired. Start a new interview; keep your draft." });
                 return res.json(response);
-            } finally { state.busy = false; }
+            } finally {
+                state.busy = false;
+                inFlight.delete(lockKey);
+            }
         } catch { return res.status(503).json({ error: "The interviewer could not respond. Your answer was not advanced; please retry." }); }
     }
     async function evaluate(req, res) {
-        const state = store.get(req.body?.interviewToken, req.user.id);
+        let state;
+        try {
+            state = await loadState(req.body?.interviewToken, req.user.id, req.authAccessToken);
+        } catch {
+            return res.status(503).json({ error: "The completed interview could not be loaded. Please retry." });
+        }
         if (!state?.finished || state.number !== TOTAL) return res.status(409).json({ error: "A server-verified completed interview is required." });
         try {
             const { category, jobRole, experienceLevel } = state.context;
