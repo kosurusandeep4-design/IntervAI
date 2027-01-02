@@ -248,7 +248,11 @@ function authFailure(res, error, fallbackMessage) {
     return res.status(503).json({ error: fallbackMessage });
 }
 
-function createAuthRateLimiter({ limit = 12, windowMs = 60_000 } = {}) {
+function createAuthRateLimiter({
+    limit = 12,
+    windowMs = 60_000,
+    maxEntries = 10_000
+} = {}) {
     const requestsByIp = new Map();
 
     return (req, res, next) => {
@@ -257,6 +261,25 @@ function createAuthRateLimiter({ limit = 12, windowMs = 60_000 } = {}) {
         const current = requestsByIp.get(key);
 
         if (!current || current.resetAt <= now) {
+            if (!current && requestsByIp.size >= maxEntries) {
+                for (const [ip, entry] of requestsByIp) {
+                    if (entry.resetAt <= now) requestsByIp.delete(ip);
+                }
+            }
+
+            if (!current && requestsByIp.size >= maxEntries) {
+                const earliestReset = Math.min(
+                    ...Array.from(requestsByIp.values(), entry => entry.resetAt)
+                );
+                res.setHeader(
+                    "Retry-After",
+                    String(Math.max(1, Math.ceil((earliestReset - now) / 1000)))
+                );
+                return res.status(429).json({
+                    error: "Too many authentication requests. Please try again shortly."
+                });
+            }
+
             requestsByIp.set(key, {
                 count: 1,
                 resetAt: now + windowMs
@@ -993,6 +1016,7 @@ function mountAuthRoutes(app) {
 
 module.exports = {
     authenticate,
+    createAuthRateLimiter,
     legacyReportId,
     mountAuthRoutes,
     requireSameOrigin,
