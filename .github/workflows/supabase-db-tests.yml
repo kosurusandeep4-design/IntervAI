@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: intervai-supabase-tests-${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  group: intervai-supabase-tests-${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
