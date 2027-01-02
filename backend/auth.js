@@ -1016,6 +1016,7 @@ function mountAuthRoutes(app) {
 
 module.exports = {
     authenticate,
+    createAuthRateLimiter,
     legacyReportId,
     mountAuthRoutes,
     requireSameOrigin,
