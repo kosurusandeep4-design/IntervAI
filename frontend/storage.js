@@ -80,6 +80,21 @@
                     shell.querySelector(".app-sidebar [data-screen-target]")?.focus({ preventScroll: true });
                 }
             });
+            shell.addEventListener("keydown", event => {
+                if (!shell.classList.contains("mobile-nav-open") || event.key !== "Tab") return;
+                const sidebar = shell.querySelector(".app-sidebar");
+                const items = [...sidebar.querySelectorAll('a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])')];
+                if (!items.length) return;
+                const first = items[0];
+                const last = items[items.length - 1];
+                if (event.shiftKey && event.target === first) {
+                    event.preventDefault();
+                    last.focus();
+                } else if (!event.shiftKey && event.target === last) {
+                    event.preventDefault();
+                    first.focus();
+                }
+            });
             scrim.addEventListener("click", () => { close(); button.focus(); });
             media.addEventListener("change", event => { if (!event.matches) close(); });
             return close;
