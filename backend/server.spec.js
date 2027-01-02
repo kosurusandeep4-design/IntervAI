@@ -178,6 +178,56 @@ describe("server-verified interview progress", () => {
         expect(prompt).not.toContain("Injected");
     });
 
+    it("caps follow-ups at two across the entire interview", async () => {
+        let questionResponses = 0;
+        const provider = vi.fn(async (_url, options) => {
+            const body = JSON.parse(options.body);
+            if (!body.generationConfig.responseSchema) return geminiText("Overall score: 8/10");
+            const prompt = JSON.parse(body.contents[0].parts[0].text);
+            if (prompt.instruction.includes("follow-up if needed")) {
+                return geminiText(JSON.stringify({ question: "", followUp: false }));
+            }
+            questionResponses++;
+            if (questionResponses <= 2) {
+                return geminiText(JSON.stringify({
+                    question: "Can you explain that decision in more detail?",
+                    followUp: true
+                }));
+            }
+            return geminiText(JSON.stringify({
+                question: "How would you solve problem " + questionResponses + "?",
+                followUp: false
+            }));
+        });
+        vi.stubEnv("GEMINI_API_KEY", "mock-key");
+        stubSupabaseAndAI(provider);
+        const start = await requestAuthenticatedJson("/api/interview-chat", "POST", {
+            ...interviewContext, action: "start"
+        });
+        expect(start.status).toBe(200);
+        const token = start.body.interviewToken;
+        let step = 0;
+        let finished = false;
+        let observedFollowUps = 0;
+        let mainQuestionsSeen = new Set([1]);
+        while (!finished && step < 13) {
+            const response = await requestAuthenticatedJson("/api/interview-chat", "POST", {
+                ...interviewContext, action: "answer", interviewToken: token,
+                step, answer: "Candidate answer " + step
+            });
+            expect(response.status).toBe(200);
+            observedFollowUps = Math.max(observedFollowUps, response.body.followUpCount);
+            expect(response.body.followUpCount).toBeLessThanOrEqual(2);
+            if (response.body.transition === "main") mainQuestionsSeen.add(response.body.questionNumber);
+            finished = response.body.finished;
+            step++;
+        }
+        expect(finished).toBe(true);
+        expect(observedFollowUps).toBe(2);
+        expect(mainQuestionsSeen.size).toBe(10);
+        expect(step).toBe(12);
+    });
+
     it("rejects malformed, coaching, and multi-question AI output without advancing", async () => {
         const provider = vi.fn(async () => geminiText(JSON.stringify({
             question: "Feedback: good answer. Why? How?", followUp: false
