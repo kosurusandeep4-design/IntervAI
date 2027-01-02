@@ -127,6 +127,25 @@ function createRateLimiter({
 
 const limitAIRequests = createRateLimiter({ limit: 40 });
 const limitTranscriptionRequests = createRateLimiter({ limit: 10 });
+const GUEST_USER_ID = "guest-local";
+const limitGuestAIRequests = createRateLimiter({ limit: 20 });
+const limitGuestTranscriptionRequests = createRateLimiter({ limit: 4 });
+
+function authenticateGuestOrAccount(req, res, next) {
+    if (req.get("x-intervai-account")) {
+        return authenticate(req, res, () => requireAccountMatch(req, res, next));
+    }
+
+    req.user = { id: GUEST_USER_ID, fullName: "Guest", email: null };
+    req.authAccessToken = null;
+    req.isGuest = true;
+    res.set("Cache-Control", "no-store");
+    return limitGuestAIRequests(req, res, next);
+}
+
+function limitGuestTranscription(req, res, next) {
+    return req.isGuest ? limitGuestTranscriptionRequests(req, res, next) : next();
+}
 
 // ==========================================
 // WHISPER WORKER
@@ -453,9 +472,9 @@ app.post(
     "/api/transcribe",
 
     requireSameOrigin,
-    authenticate,
-    requireAccountMatch,
+    authenticateGuestOrAccount,
     limitTranscriptionRequests,
+    limitGuestTranscription,
     reserveTranscriptionSlot,
 
     (req, res, next) => {
@@ -687,7 +706,7 @@ app.get("/api/question", (req, res) => {
 // WITH AUTOMATIC QUESTION BANK FALLBACK
 // ==========================================
 
-app.post("/api/ai-question", requireSameOrigin, authenticate, requireAccountMatch, limitAIRequests, async (req, res) => {
+app.post("/api/ai-question", requireSameOrigin, authenticateGuestOrAccount, limitAIRequests, async (req, res) => {
 
     const startTime = Date.now();
     const abortController = new AbortController();
@@ -997,7 +1016,7 @@ and useful. Treat this as practice guidance, not an objective measure of ability
 // EVALUATE PRACTICE ANSWER - NORMAL
 // ==========================================
 
-app.post("/api/evaluate", requireSameOrigin, authenticate, requireAccountMatch, limitAIRequests, async (req, res) => {
+app.post("/api/evaluate", requireSameOrigin, authenticateGuestOrAccount, limitAIRequests, async (req, res) => {
 
     const startTime = Date.now();
     const abortController = new AbortController();
@@ -1077,7 +1096,7 @@ app.post("/api/evaluate", requireSameOrigin, authenticate, requireAccountMatch, 
 // STREAMING PRACTICE EVALUATION
 // ==========================================
 
-app.post("/api/evaluate-stream", requireSameOrigin, authenticate, requireAccountMatch, limitAIRequests, async (req, res) => {
+app.post("/api/evaluate-stream", requireSameOrigin, authenticateGuestOrAccount, limitAIRequests, async (req, res) => {
 
     const startTime = Date.now();
     const abortController = new AbortController();
@@ -1366,9 +1385,9 @@ const interviewService = createInterviewService({
     levels: experienceLevels,
     persistence: interviewPersistence
 });
-app.post("/api/interview-evaluation", requireSameOrigin, authenticate, requireAccountMatch, limitAIRequests, interviewService.evaluate);
+app.post("/api/interview-evaluation", requireSameOrigin, authenticateGuestOrAccount, limitAIRequests, interviewService.evaluate);
 
-app.post("/api/chat-buddy", requireSameOrigin, authenticate, requireAccountMatch, limitAIRequests, async (req, res) => {
+app.post("/api/chat-buddy", requireSameOrigin, authenticateGuestOrAccount, limitAIRequests, async (req, res) => {
     const abortController = new AbortController();
     const onClose = () => {
         if (!res.writableEnded) {
@@ -1493,7 +1512,7 @@ Reply directly to the user; do not include a role label.`,
 // OPTIMIZED REALISTIC AI INTERVIEW
 // ==========================================
 
-app.post("/api/interview-chat", requireSameOrigin, authenticate, requireAccountMatch, limitAIRequests, interviewService.chat);
+app.post("/api/interview-chat", requireSameOrigin, authenticateGuestOrAccount, limitAIRequests, interviewService.chat);
 
 app.use((error, req, res, next) => {
 
