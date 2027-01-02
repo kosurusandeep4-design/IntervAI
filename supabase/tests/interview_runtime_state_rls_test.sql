@@ -67,14 +67,14 @@ select throws_ok(
     'User A cannot create interview state for User B'
 );
 select lives_ok(
-    $update public.interview_runtime_states
+    $$update public.interview_runtime_states
       set state = '{"status":"tampered"}'::jsonb
-      where id = repeat('b', 64)$,
+      where id = repeat('b', 64)$$,
     'User A update attempt against User B state is rejected by row filtering'
 );
 select lives_ok(
-    $delete from public.interview_runtime_states
-      where id = repeat('b', 64)$,
+    $$delete from public.interview_runtime_states
+      where id = repeat('b', 64)$$,
     'User A delete attempt against User B state is rejected by row filtering'
 );
 select throws_ok(
