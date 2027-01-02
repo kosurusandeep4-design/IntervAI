@@ -56,6 +56,34 @@ function createAbortError(message) {
     return error;
 }
 
+function isRetryableProviderError(error) {
+    return error.status === 429 ||
+        error.status >= 500 ||
+        error.name === "TypeError";
+}
+
+function waitBeforeRetry(signal, delayMs = 300) {
+    return new Promise((resolve, reject) => {
+        if (signal.aborted) {
+            reject(createAbortError("AI request was aborted."));
+            return;
+        }
+
+        const timeout = setTimeout(() => {
+            signal.removeEventListener("abort", onAbort);
+            resolve();
+        }, delayMs);
+
+        function onAbort() {
+            clearTimeout(timeout);
+            signal.removeEventListener("abort", onAbort);
+            reject(createAbortError("AI request was aborted."));
+        }
+
+        signal.addEventListener("abort", onAbort, { once: true });
+    });
+}
+
 // ==========================================
 // NORMAL AI GENERATION
 // ==========================================
@@ -78,37 +106,74 @@ async function askAI(
             throw new Error("GEMINI_API_KEY is missing from .env");
         }
 
-        const response = await fetch(
-            `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`,
-            {
-                method: "POST",
-                headers: {
-                    "Content-Type": "application/json",
-                    "x-goog-api-key": apiKey
-                },
-                body: JSON.stringify({
-                    systemInstruction: {
-                        parts: [{ text: systemPrompt }]
-                    },
-                    contents: [{
-                        role: "user",
-                        parts: [{ text: prompt }]
-                    }],
-                    generationConfig: {
-                        maxOutputTokens: options.maxTokens || 900,
-                        ...(options.responseSchema ? { responseMimeType: "application/json", responseSchema: options.responseSchema } : {})
-                    }
-                }),
-                signal: requestSignal.signal
+        const requestBody = {
+            systemInstruction: {
+                parts: [{ text: systemPrompt }]
+            },
+            contents: [{
+                role: "user",
+                parts: [{ text: prompt }]
+            }],
+            generationConfig: {
+                maxOutputTokens: options.maxTokens || 900,
+                ...(options.responseSchema ? { responseMimeType: "application/json", responseSchema: options.responseSchema } : {})
             }
-        );
+        };
 
-        const data = await response.json();
+        let data;
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+            let response;
 
-        if (!response.ok) {
-            throw new Error(
-                data.error?.message || "Gemini AI request failed"
-            );
+            try {
+                response = await fetch(
+                    `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`,
+                    {
+                        method: "POST",
+                        headers: {
+                            "Content-Type": "application/json",
+                            "x-goog-api-key": apiKey
+                        },
+                        body: JSON.stringify(requestBody),
+                        signal: requestSignal.signal
+                    }
+                );
+            } catch (error) {
+                if (
+                    attempt === 0 &&
+                    isRetryableProviderError(error) &&
+                    !requestSignal.signal.aborted
+                ) {
+                    await waitBeforeRetry(requestSignal.signal);
+                    continue;
+                }
+                throw error;
+            }
+
+            if (!response.ok) {
+                let errorData = {};
+                try {
+                    errorData = await response.json();
+                } catch {}
+
+                const providerError = new Error(
+                    errorData.error?.message || "Gemini AI request failed"
+                );
+                providerError.status = response.status;
+
+                if (
+                    attempt === 0 &&
+                    isRetryableProviderError(providerError) &&
+                    !requestSignal.signal.aborted
+                ) {
+                    await waitBeforeRetry(requestSignal.signal);
+                    continue;
+                }
+
+                throw providerError;
+            }
+
+            data = await response.json();
+            break;
         }
 
         const finishReason = data.candidates?.[0]?.finishReason;
