@@ -124,7 +124,7 @@ def main():
     from faster_whisper.audio import decode_audio
 
     cpu_threads = get_cpu_threads()
-    model_name = os.environ.get("WHISPER_MODEL", "base").strip() or "base"
+    model_name = os.environ.get("WHISPER_MODEL", "base.en").strip() or "base"
     compute_type = os.environ.get("WHISPER_COMPUTE_TYPE", "int8").strip() or "int8"
     print(
         f"Loading Whisper model ({model_name}, cpu, {compute_type}, cpu_threads={cpu_threads})...",
