@@ -102,6 +102,20 @@ class TranscribeRequestTests(unittest.TestCase):
         self.assertEqual(result["errorCode"], "NO_SPEECH")
         self.assertIn("No speech", result["error"])
 
+
+    def test_returns_worker_error_when_audio_decoder_fails(self):
+        def fail_decode(path, sampling_rate):
+            raise RuntimeError("invalid audio payload")
+
+        result = transcribe_request(
+            {"requestId": "decode-failure", "audioPath": "broken.webm"},
+            FakeModel(),
+            fail_decode
+        )
+
+        self.assertEqual(result["requestId"], "decode-failure")
+        self.assertEqual(result["error"], "invalid audio payload")
+
     def test_returns_correlated_error_for_invalid_audio_path(self):
         model = FakeModel()
         result = transcribe_request(
