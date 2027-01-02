@@ -1,6 +1,6 @@
 "use strict";
 
-const { describe, expect, it, vi } = require("vitest");
+import { describe, expect, it, vi } from "vitest";
 const { createInterviewPersistence, DEFAULT_TTL_MS } = require("./interview-persistence");
 
 describe("durable interview persistence", () => {
