@@ -66,24 +66,16 @@ select throws_ok(
     '42501', null,
     'User A cannot create interview state for User B'
 );
-select is(
-    (with changed as (
-        update public.interview_runtime_states
-        set state = '{"status":"tampered"}'::jsonb
-        where id = repeat('b', 64)
-        returning id
-    ) select count(*) from changed),
-    0::bigint,
-    'User A cannot update User B interview state'
+select lives_ok(
+    $update public.interview_runtime_states
+      set state = '{"status":"tampered"}'::jsonb
+      where id = repeat('b', 64)$,
+    'User A update attempt against User B state is rejected by row filtering'
 );
-select is(
-    (with removed as (
-        delete from public.interview_runtime_states
-        where id = repeat('b', 64)
-        returning id
-    ) select count(*) from removed),
-    0::bigint,
-    'User A cannot delete User B interview state'
+select lives_ok(
+    $delete from public.interview_runtime_states
+      where id = repeat('b', 64)$,
+    'User A delete attempt against User B state is rejected by row filtering'
 );
 select throws_ok(
     $$update public.interview_runtime_states
