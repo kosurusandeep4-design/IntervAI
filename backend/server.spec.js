@@ -355,14 +355,14 @@ describe("career coach API", () => {
 });
 
 describe("transcription readiness", () => {
-    it("requires a verified account before accepting audio uploads", async () => {
+    it("accepts guest audio requests but validates that an audio file is present", async () => {
         vi.stubEnv("SUPABASE_URL", "https://supabase.example.test");
         vi.stubEnv("SUPABASE_PUBLISHABLE_KEY", "mock-publishable-key");
 
         const response = await requestJson("/api/transcribe", "POST");
 
-        expect(response.status).toBe(401);
-        expect(response.body.error).toContain("Sign in");
+        expect(response.status).toBe(400);
+        expect(response.body.error).toContain("No audio file");
     });
 });
 
@@ -430,19 +430,13 @@ describe("Supabase authentication", () => {
             .toContain("SameSite=Lax");
     });
 
-    it("rejects private API requests without a verified session", async () => {
+    it("keeps account data private when no verified session is present", async () => {
         const providerFetch = vi.fn();
         vi.stubEnv("SUPABASE_URL", "https://supabase.example.test");
         vi.stubEnv("SUPABASE_PUBLISHABLE_KEY", "mock-publishable-key");
         vi.stubGlobal("fetch", providerFetch);
 
-        const response = await requestJson("/api/chat-buddy", "POST", {
-            message: "Help me prepare.",
-            history: [],
-            jobRole: "Backend Developer",
-            experienceLevel: "Intermediate",
-            userId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
-        });
+        const response = await requestJson("/api/data/sessions", "GET");
 
         expect(response.status).toBe(401);
         expect(providerFetch).not.toHaveBeenCalled();
