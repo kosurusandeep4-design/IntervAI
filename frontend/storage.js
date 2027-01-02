@@ -87,10 +87,11 @@
                 if (!items.length) return;
                 const first = items[0];
                 const last = items[items.length - 1];
-                if (event.shiftKey && event.target === first) {
+                const activeIndex = items.indexOf(event.target);
+                if (event.shiftKey && (activeIndex === 0 || activeIndex === -1)) {
                     event.preventDefault();
                     last.focus();
-                } else if (!event.shiftKey && event.target === last) {
+                } else if (!event.shiftKey && (activeIndex === items.length - 1 || activeIndex === -1)) {
                     event.preventDefault();
                     first.focus();
                 }
