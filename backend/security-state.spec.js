@@ -25,6 +25,45 @@ describe("server security state", () => {
         expect(parseQuestion('{"question":"","followUp":false}', [], false, true).question).toBe("");
     });
 
+
+    it("aborts interview question generation when the client disconnects", async () => {
+        let closeHandler;
+        let capturedSignal;
+        const service = createInterviewService({
+            roles: ["Developer"],
+            levels: ["Fresher"],
+            buildEvaluationPrompt: () => "evaluation",
+            askAI: (_prompt, _system, options) => {
+                capturedSignal = options.signal;
+                return new Promise((_resolve, reject) => {
+                    options.signal.addEventListener("abort", () => {
+                        reject(Object.assign(new Error("Aborted"), { code: "REQUEST_ABORTED" }));
+                    }, { once: true });
+                });
+            }
+        });
+        const result = {};
+        const res = {
+            destroyed: false,
+            writableEnded: false,
+            on(event, handler) { if (event === "close") closeHandler = handler; return this; },
+            off(event, handler) { if (event === "close" && closeHandler === handler) closeHandler = null; return this; },
+            status(code) { result.status = code; return this; },
+            json(body) { result.body = body; this.writableEnded = true; return this; }
+        };
+        const pending = service.chat({
+            user: { id: "guest-local" },
+            body: { action: "start", category: "Technical", jobRole: "Developer", experienceLevel: "Fresher" }
+        }, res);
+
+        expect(capturedSignal).toBeInstanceOf(AbortSignal);
+        res.destroyed = true;
+        closeHandler?.();
+        await pending;
+        expect(capturedSignal.aborted).toBe(true);
+        expect(result.body).toBeUndefined();
+    });
+
     it("binds interview progress to its owner and permits a final follow-up", async () => {
         let questions = 0;
         const service = createInterviewService({
