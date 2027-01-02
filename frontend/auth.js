@@ -95,7 +95,7 @@
                 ...options,
                 headers: {
                     ...(options.body ? { "Content-Type": "application/json" } : {}),
-                    ...(activeUser ? { "X-IntervAI-Account": activeUser.id } : {}),
+                    ...(activeUser && activeUser.id !== "guest-local" ? { "X-IntervAI-Account": activeUser.id } : {}),
                     ...(options.headers || {})
                 }
             });
@@ -711,13 +711,15 @@
             const ticket = scope();
             saveLocalPreferences(prefs);
             try {
-                await request("/api/data/preferences", {
-                    method: "PUT",
-                    body: JSON.stringify({ preferences: prefs })
-                });
-                assertCurrent(ticket);
-                accountPreferences = prefs;
-                byId("preferences-status").textContent = "Preferences saved to your account and this browser.";
+                if (activeUser?.id !== GUEST_USER_ID) {
+                    await request("/api/data/preferences", {
+                        method: "PUT",
+                        body: JSON.stringify({ preferences: prefs })
+                    });
+                    assertCurrent(ticket);
+                    accountPreferences = prefs;
+                }
+                byId("preferences-status").textContent = "Preferences saved in this browser.";
                 document.documentElement.dataset.theme = prefs.theme;
             } catch (error) {
                 if (!ticket.isCurrent()) return;
@@ -820,7 +822,7 @@
 
     async function saveCompletedSessionToAccount(event) {
         const session = event.detail?.session;
-        if (!activeUser || !isSessionShape(session)) return;
+        if (!activeUser || activeUser.id === GUEST_USER_ID || !isSessionShape(session)) return;
         const ticket = scope();
         try {
             const result = await request("/api/data/sessions/sync", {
@@ -953,45 +955,43 @@
             (p.language === undefined || ["en", "en-IN"].includes(p.language));
     }
 
+    const GUEST_USER_ID = "guest-local";
+
+    async function openGuestWorkspace() {
+        clearWorkspace();
+        const guest = { id: GUEST_USER_ID, fullName: "Guest", email: "" };
+        setUser(guest);
+        window.intervaiStorage.setUser(GUEST_USER_ID);
+        byId("auth-shell").hidden = true;
+        document.body.classList.add("is-authenticated", "guest-mode");
+        byId("profile-form").hidden = true;
+        byId("import-legacy-data").hidden = true;
+        byId("delete-cloud-history").hidden = true;
+        byId("delete-account").hidden = true;
+        byId("logout-button").hidden = true;
+        byId("logout-button").closest(".account-actions").hidden = true;
+        byId("sync-status").textContent = "Guest mode · saved on this browser";
+        sessions = localSessions();
+        window.intervaiRemoteSessions = [];
+        window.dispatchEvent(new CustomEvent("intervai:sessions-loaded", {
+            detail: { sessions: sessions.slice(), remoteSessions: [] }
+        }));
+        applyPreferences();
+        renderDashboard();
+        renderAnalytics();
+        renderAchievements();
+        showScreen("dashboard", false);
+        markAccountReady();
+        window.dispatchEvent(new CustomEvent("intervai:authenticated", { detail: { user: guest, guest: true } }));
+    }
+
     async function initialize() {
         bindNavigation();
         bindAuthentication();
         bindSettings();
         bindHistoryFilters();
         window.addEventListener("intervai:session-completed", saveCompletedSessionToAccount);
-
-        const ticket = scope();
-        try {
-            const result = await request("/api/auth/session");
-            assertCurrent(ticket);
-            if (!result?.user) throw new Error("Sign in to continue.");
-            if (location.pathname === "/reset-password") {
-                const recovery = await request("/api/auth/recovery-state");
-                assertCurrent(ticket);
-                observeAccount(recovery.user.id);
-                activeUser = recovery.user;
-                showAuthView("reset");
-                return;
-            }
-            await openAccount(result.user);
-        } catch (error) {
-            if (!ticket.isCurrent()) return;
-            showLogin();
-            if (location.pathname === "/reset-password") {
-                history.replaceState(null, "", "/");
-                setFormStatus("login-status", "This reset link is invalid or expired. Request a new one.", true);
-                return;
-            }
-            if (error.message.includes("not configured")) {
-                const notice = byId("auth-configuration-notice");
-                notice.hidden = false;
-                notice.textContent = "Account access is not configured on this server yet. A project administrator must configure Supabase before sign-up or sign-in can work.";
-            } else if (!error.message.includes("Sign in to continue") &&
-                !error.message.includes("session is invalid") &&
-                !error.message.includes("session has expired")) {
-                setFormStatus("login-status", error.message, true);
-            }
-        }
+        await openGuestWorkspace();
     }
 
     window.intervaiAuth = {
